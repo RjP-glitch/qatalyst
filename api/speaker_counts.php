@@ -38,7 +38,16 @@ setCorsHeaders();
 setSecurityHeaders();
 handlePreflight();
 
-require_once '../config/database.php';
+require_once dirname(__DIR__) . '/config/database.php';
+require_once dirname(__DIR__) . '/config/auth_middleware.php';
+
+$user = authenticate('sdo_personnel');
+if (!$user) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'Unauthorized']);
+    exit;
+}
+requirePermission('speakers', $user);
 
 try {
     $pdo = getDB();

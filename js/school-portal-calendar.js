@@ -4532,7 +4532,8 @@ function renderSavedCalendarDocs() {
     }
 
     if (!allCalendarDocs.length) {
-        content.innerHTML = `<div class="saved-docs-empty"><i class="fa-solid fa-folder-open"></i><p>No saved school calendar documents yet.</p></div>`; return;
+        content.innerHTML = `<div class="saved-docs-empty"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i><p>No saved calendar documents yet. Create a calendar to get started.</p></div>`;
+        return;
     }
     let docs = allCalendarDocs;
     if (savedDocsStatusFilter !== 'all') {
@@ -4552,7 +4553,7 @@ function renderSavedCalendarDocs() {
     if (!docs.length) {
         content.innerHTML = `<div class="saved-docs-empty"><i class="fa-solid fa-magnifying-glass"></i><p>No documents match your search.</p></div>`; return;
     }
-    content.innerHTML = `<div class="saved-docs-list">${docs.map((sub) => {
+    content.innerHTML = `<div class="saved-docs-grid">${docs.map((sub) => {
         const rawTitle   = sub.title || 'Untitled School Calendar';
         const rawStatus  = getEffectiveStatus(sub);
         const dateText   = escHtml(formatDate(sub.updated_at || sub.created_at));
@@ -4566,7 +4567,7 @@ function renderSavedCalendarDocs() {
         const logo = sub.logo_preview || '';
         const logoHtml = logo
             ? `<img class="sdc-logo" src="${escHtml(logo)}" alt="School logo">`
-            : `<div class="sdc-logo-placeholder"><i class="fa-solid fa-school"></i></div>`;
+            : `<div class="sdc-icon-wrap"><i class="fa-solid fa-calendar-days"></i></div>`;
         const meta = editApproved
             ? { css:'sdc-status-returned', label:'<i class="fa-solid fa-unlock"></i> Edit Approved' }
             : statusMeta(rawStatus);
@@ -4663,13 +4664,6 @@ function renderSavedCalendarDocs() {
             </div>${remarksHtml}`
             : remarksHtml;
 
-        /* ── School-year badge ── */
-        const badgesRow = schoolYear
-            ? `<div class="sdc-badges-row">
-                ${schoolYear ? `<span class="sdc-sy-badge"><i class="fa-solid fa-calendar"></i> S.Y. ${escHtml(schoolYear)}</span>` : ''}
-            </div>`
-            : '';
-
         /* ── Compact opens / closes / total-days stats row ──
            Shown on every card up front, so a school doesn't have to open
            the builder just to see when a calendar starts, ends, or how
@@ -4688,18 +4682,20 @@ function renderSavedCalendarDocs() {
             <div class="sdc-stat ${daysStatClass}"><i class="fa-solid fa-calendar-day"></i><div class="sdc-stat-text"><span class="sdc-stat-label">School Days</span><span class="sdc-stat-value">${escHtml(daysDisplay)}</span></div></div>
         </div>`;
 
-        return `<div class="saved-doc-card sdc-enhanced">
+        return `<div class="saved-doc-card">
             <div class="sdc-header">
                 ${logoHtml}
                 <div class="sdc-title-block">
-                    <div class="sdc-level-title">${escHtml(department || 'School-wide')}</div>
-                    <span class="sdc-status-badge ${meta.css}">${meta.label}</span>
+                    <div class="sdc-card-focus">${escHtml(department || 'School-wide')}</div>
+                    <div class="sdc-card-context">
+                        <span class="sdc-status-badge ${meta.css}">${meta.label}</span>
+                        ${schoolYear ? `<span class="sdc-year-tag">S.Y. ${escHtml(schoolYear)}</span>` : ''}
+                    </div>
                 </div>
-                ${!isSubmitted ? `<button class="sdc-dots-btn sdc-trash-btn" onclick="deleteCalendarDocument(${docId})" title="Delete">
+                ${isDraft && !isReturned && !sub.workflow_status ? `<button class="sdc-dots-btn sdc-trash-btn" onclick="deleteCalendarDocument(${docId})" title="Delete">
                     <i class="fa-solid fa-trash-can"></i>
                 </button>` : ''}
             </div>
-            ${badgesRow}
             ${statsRow}
             <div class="sdc-meta"><i class="fa-solid fa-clock"></i> Last updated: ${dateText}</div>
             ${progressLine}

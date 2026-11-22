@@ -32,7 +32,7 @@ document.getElementById('emailForm').addEventListener('submit', async function(e
 
         if (data.success) {
             resetToken = data.data.token;
-            showSuccess('Verification code sent to ' + userEmail);
+            showSuccess(data.message);
             setTimeout(() => nextStep(), 1500);
         } else {
             showError(data.message);
@@ -223,7 +223,7 @@ document.getElementById('resendBtn').addEventListener('click', async function() 
 
             if (data.success) {
                 resetToken = data.data.token;
-                showSuccess('New code sent to ' + userEmail);
+                showSuccess(data.message);
                 clearCodeInputs();
                 startResendTimer();
             } else {

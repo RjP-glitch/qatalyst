@@ -2109,8 +2109,7 @@ tbody td {
 
 .btn-generate-report,
 .btn-export-word,
-.btn-export-ppt,
-.btn-ai-summary {
+.btn-export-ppt {
     padding: 10px 16px;
     border: none;
     border-radius: 6px;
@@ -2149,15 +2148,6 @@ tbody td {
 
 .btn-export-ppt:hover {
     background: #b91c1c;
-}
-
-.btn-ai-summary {
-    background: #7c3aed;
-    color: white;
-}
-
-.btn-ai-summary:hover {
-    background: #6d28d9;
 }
 
 .btn-export-consolidated {

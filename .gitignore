@@ -32,6 +32,9 @@ config/secrets.php
 # Uploaded records and generated outputs
 /api/uploads/*
 !/api/uploads/.htaccess
+!/api/uploads/school_submissions/
+/api/uploads/school_submissions/*
+!/api/uploads/school_submissions/.htaccess
 !/api/uploads/calendar-exports/
 /api/uploads/calendar-exports/*
 !/api/uploads/calendar-exports/.htaccess

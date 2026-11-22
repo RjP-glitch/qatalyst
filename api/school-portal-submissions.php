@@ -314,12 +314,12 @@ function handleDelete(array $user, int $userId): void {
         jsonError('Only pending or under-review submissions can be deleted.', 403);
     }
 
-    $basePath = dirname(__DIR__);
-    $absPath  = $basePath . '/' . $sub['file_path'];
-    if (file_exists($absPath)) @unlink($absPath);
+    $delete = $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid AND status = :status");
+    $delete->execute([':id' => $id, ':uid' => $userId, ':status' => $sub['status']]);
+    if ($delete->rowCount() === 0) jsonError('The submission changed. Refresh the page and try again.', 409);
 
-    $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid")
-        ->execute([':id' => $id, ':uid' => $userId]);
+    $absPath = dirname(__DIR__) . '/' . $sub['file_path'];
+    if (is_file($absPath)) @unlink($absPath);
 
     $typeLabel = TYPE_LABELS[$sub['type'] ?? ''] ?? ucfirst($sub['type'] ?? 'unknown');
     auditLog([

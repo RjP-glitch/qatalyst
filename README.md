@@ -14,6 +14,8 @@ QATALYST is a PHP and JavaScript-based evaluation and monitoring system for work
 4. Run `npm install` if you need the Node.js report generator.
 5. Import your existing QATALYST base schema into MariaDB/MySQL, then apply the required scripts in `migrations/`. This repository contains incremental migrations; the complete base schema is not included.
 
+Before upgrading an existing installation, apply `migrations/add_password_reset_attempts.sql` if the `attempts` column is missing, and run `migrations/create_password_reset_request_limits.sql`. Include `api/uploads/school_submissions/.htaccess` in the deployment and install PHP dependencies from `composer.lock` before enabling Excel imports.
+
 ## Documentation
 
 See [DOCUMENTATION.md](DOCUMENTATION.md) for the full setup guide, architecture, API reference, security notes, and deployment checklist.

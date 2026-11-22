@@ -8,12 +8,7 @@
  * is going to re-import) pick up category_id too.
  *
  * HOW TO RUN:
- *   Drop this in the same folder as save.php (e.g. smme-api/api/) and hit
- *   it once via browser or CLI (php backfill_category_ids.php), then
- *   delete it or move it out of the web root. It is NOT meant to stay
- *   live — it has no auth check and would happily re-run destructively
- *   (re-deleting/rebuilding category_averages/column_averages) if left
- *   reachable.
+ *   Run from the repository root: php api/backfill_category_ids.php
  *
  * WHAT IT DOES:
  *   1. For every distinct category_name currently in respondent_scores
@@ -31,11 +26,14 @@
  *      save.php run would have produced.
  */
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../config/category_matching.php';
 require_once __DIR__ . '/../config/report_averages.php';
-
-header('Content-Type: text/plain');
 
 $pdo = getDB();
 

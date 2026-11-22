@@ -10,7 +10,9 @@
 		rel="stylesheet" />
 	<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
 	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-	<link rel="stylesheet" href="css/school-portal-calendar.css?v32" />
+	<link rel="stylesheet" href="css/school-portal-document-builder.css?v1" />
+	<link rel="stylesheet" href="css/school-portal-calendar.css?v33" />
+	<link rel="stylesheet" href="css/school-portal-notifications.css" />
 	<style>
 		/* Supporting-document upload widget (Checklist tab). Kept inline since
 		   these classes are new and css/school-portal-calendar.css is a
@@ -99,9 +101,8 @@
 			<!-- SAVED DOCS VIEW -->
 			<div class="saved-docs-view" id="savedDocsView">
 				<div class="saved-docs-header">
-					<div class="calendar-saved-toolbar">
-						<label class="sr-only" for="savedDocsStatusFilter">Filter documents by status</label>
-						<select id="savedDocsStatusFilter" class="saved-docs-status-filter" onchange="filterSavedDocs(this.value)">
+					<div class="saved-docs-toolbar">
+						<select id="savedDocsStatusFilter" aria-label="Filter calendar documents by status" class="saved-docs-select-filter" onchange="filterSavedDocs(this.value)">
 							<option value="all">All statuses</option>
 							<option value="draft">Draft</option>
 							<option value="pending">Pending</option>
@@ -111,13 +112,13 @@
 						</select>
 						<div class="sub-search-wrap">
 							<i class="fa-solid fa-magnifying-glass"></i>
-							<input id="savedDocsSearch" type="search" placeholder="Search by title or status"
+							<input id="savedDocsSearch" type="search" aria-label="Search calendar documents" placeholder="Search by title or status"
 								oninput="handleSavedDocsSearch(this.value)" />
 						</div>
 						<div class="saved-docs-create-group">
 							<select id="newCalLevelSelect" class="new-cal-level-select" style="display:none;"
 								onchange="syncCreateNewButtonState()" title="Choose which department level to create a calendar for"></select>
-							<button class="tba-btn tba-primary saved-docs-create-btn" id="btnCreateNewCalendar" onclick="handleCreateNewCalendarClick()">
+							<button class="saved-docs-create-btn" id="btnCreateNewCalendar" onclick="handleCreateNewCalendarClick()">
 								<i class="fa-solid fa-plus"></i> Create Calendar
 							</button>
 						</div>
@@ -136,11 +137,10 @@
 				<!-- TOP BAR — back · title · document tools -->
 				<div class="top-bar">
 					<div class="top-bar-left">
-						<button class="tba-btn tba-ghost" onclick="backToSavedDocs()" title="Back to My Documents"
-							style="padding:7px 10px;">
+						<button class="builder-back-btn" onclick="backToSavedDocs()" title="Back to My Documents" aria-label="Back to My Documents">
 							<i class="fa-solid fa-arrow-left"></i>
 						</button>
-						<div class="top-bar-icon"><i class="fa-solid fa-file-lines"></i></div>
+						<div class="top-bar-icon"><i class="fa-solid fa-calendar-days"></i></div>
 						<div>
 							<div class="top-bar-title">School Calendar Document Builder</div>
 							<div class="top-bar-sub" id="topBarSchoolName">—</div>
@@ -178,7 +178,7 @@
 					</div>
 				</div>
 
-				<!-- WORKSPACE: left-nav | preview | form -->
+				<!-- Workspace: document navigation, form, preview -->
 				<div class="workspace" style="flex:1;min-height:0;overflow:hidden;">
 
 					<!-- ══ LEFT DOC-NAV (replaces 8-tab strip) ══ -->
@@ -1953,7 +1953,8 @@ Photocopy of Government Recognition/Permit</textarea>
 	<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 	<script src="js/config.js?v4"></script>
 	<script src="js/school-portal-permissions.js"></script>
-	<script src="js/school-portal-calendar.js?v42"></script>
+	<script src="js/school-portal-calendar.js?v46"></script>
+	<script src="js/school-portal-notifications.js?v3"></script>
 </body>
 
 </html>

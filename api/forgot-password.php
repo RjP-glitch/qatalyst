@@ -1,197 +1,107 @@
 <?php
-/**
- * Forgot Password API Endpoint
- * POST /api/forgot-password.php
- */
 
-// Prevent any output before JSON
-error_reporting(0);
-ini_set('display_errors', 0);
-
-// Start output buffering and clear any previous output
-if (ob_get_level()) ob_end_clean();
-ob_start();
-
-// SECURITY: Secure CORS configuration
 require_once dirname(__DIR__) . '/config/security.php';
+require_once __DIR__ . '/Response.php';
 
-// Set headers FIRST
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
 setCorsHeaders();
 setSecurityHeaders();
 handlePreflight();
 
-try {
-    // Include required files - FIXED PATHS
-    $base_path = dirname(__DIR__);
-    
-    // Check if files exist
-    if (!file_exists($base_path . '/config/database.php')) {
-        throw new Exception('database.php not found');
-    }
-    
-    require_once $base_path . '/config/database.php';
-    require_once $base_path . '/config/audit_log.php';
-    require_once $base_path . '/models/User.php';
-    require_once $base_path . '/models/PasswordResetToken.php';
-    require_once $base_path . '/helpers/EmailHelper.php';  // ADD THIS LINE
-    
-    // Check if Response class exists, create inline if not
-    if (!file_exists($base_path . '/api/Response.php')) {
-        class Response {
-            public function success($data, $message = 'Success', $code = 200) {
-                http_response_code($code);
-                echo json_encode([
-                    'success' => true,
-                    'message' => $message,
-                    'data' => $data
-                ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
-                exit;
-            }
-            
-            public function error($message, $errors = [], $code = 400) {
-                http_response_code($code);
-                echo json_encode([
-                    'success' => false,
-                    'message' => $message,
-                    'errors' => $errors
-                ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
-                exit;
-            }
-        }
-    } else {
-        require_once $base_path . '/api/Response.php';
-    }
-    
-    $response = new Response();
+function consumeResetRequest(PDO $pdo, string $key, int $limit, int $windowSeconds): bool
+{
+    $insert = $pdo->prepare("
+        INSERT INTO password_reset_request_limits (bucket, expires_at, requests)
+        VALUES (?, DATE_ADD(NOW(), INTERVAL ? SECOND), 0)
+        ON DUPLICATE KEY UPDATE bucket = bucket
+    ");
+    $insert->execute([$key, $windowSeconds]);
 
-    // Check request method
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        $response->error('Method not allowed', [], 405);
-    }
-
-    // Get POST data
-    $input = file_get_contents("php://input");
-    $data = json_decode($input, true);
-
-    if (json_last_error() !== JSON_ERROR_NONE) {
-        $response->error('Invalid JSON input', ['json_error' => json_last_error_msg()], 400);
-    }
-
-    // Validate input
-    $email = isset($data['email']) ? trim($data['email']) : null;
-
-    if (!$email) {
-        $response->error('Email is required', ['email' => 'Email is required'], 400);
-    }
-
-    // Validate email format
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $response->error('Invalid email format', ['email' => 'Please enter a valid email'], 400);
-    }
-
-    // Connect to database
-    $pdo = getDB();
-
-    if (!$pdo || !($pdo instanceof PDO)) {
-        $response->error('Database connection failed', [], 500);
-    }
-    auditEnsureTable($pdo);
-
-    // Check if user exists
-    $user = new User($pdo);
-    $userData = $user->getUserByEmail($email);
-
-    // DEVELOPMENT MODE - Set to false in production
-    $DEVELOPMENT_MODE = true;
-
-    if (!$userData) {
-        auditLog([
-            'pdo' => $pdo,
-            'role' => 'unknown',
-            'action' => 'password_reset_request',
-            'module' => 'auth',
-            'status' => 'failed',
-            'description' => 'Password reset requested for non-existent email: ' . $email,
-        ]);
-        if ($DEVELOPMENT_MODE) {
-            // Shows actual error - email not found
-            $response->error('No account found with this email address', [], 404);
-        } else {
-            // Returns success anyway - prevents email enumeration
-            $response->success([
-                'message' => 'If an account exists with this email, a password reset code has been sent.'
-            ], 'Password reset request processed', 200);
-        }
-        exit;
-    }
-
-    // Create reset token
-    $resetToken = new PasswordResetToken($pdo);
-    $tokenData = $resetToken->createResetToken($userData['id']);
-
-    if (!$tokenData) {
-        auditLog([
-            'pdo' => $pdo,
-            'user_id' => (int)$userData['id'],
-            'role' => (string)($userData['role'] ?? 'viewer'),
-            'action' => 'password_reset_request',
-            'module' => 'auth',
-            'status' => 'failed',
-            'description' => 'Failed to create password reset token',
-        ]);
-        $response->error('Failed to create reset token', [], 500);
-    }
-
-    // Log the code to server error log for debugging
-    // SEND EMAIL - ADD THIS SECTION
-    $emailSent = false;
-    try {
-        $emailHelper = new EmailHelper();
-        $userName = $userData['full_name'] ?? 'User';
-        $emailSent = $emailHelper->sendPasswordResetCode($email, $tokenData['code'], $userName);
-        
-        if (!$emailSent) {
-            // Continue anyway - token is created, user can still reset if they have the code
-        }
-    } catch (Exception $emailError) {
-        // Continue anyway - don't fail the entire request due to email issues
-    }
-
-    auditLog([
-        'pdo' => $pdo,
-        'user_id' => (int)$userData['id'],
-        'role' => (string)($userData['role'] ?? 'viewer'),
-        'action' => 'password_reset_request',
-        'module' => 'auth',
-        'status' => !empty($emailSent) ? 'success' : 'pending',
-        'description' => !empty($emailSent)
-            ? 'Password reset code issued and email sent'
-            : 'Password reset code issued but email delivery may have failed',
-    ]);
-
-    // Send success response (code is logged, not returned to client)
-    $response->success([
-        'token' => $tokenData['token'],
-        'message' => 'A 4-digit verification code has been sent to your email'
-    ], 'Password reset code sent', 200);
-
-} catch (PDOException $e) {
-    http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => 'Database error occurred',
-        'errors' => []
-    ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
-    
-} catch (Exception $e) {
-    http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => $e->getMessage(),
-        'errors' => []
-    ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    $update = $pdo->prepare("
+        UPDATE password_reset_request_limits
+        SET requests = IF(expires_at <= NOW(), 1, requests + 1),
+            expires_at = IF(expires_at <= NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND), expires_at)
+        WHERE bucket = ? AND (expires_at <= NOW() OR requests < ?)
+    ");
+    $update->execute([$windowSeconds, $key, $limit]);
+    return $update->rowCount() === 1;
 }
 
-ob_end_flush();
-?>
+$response = new Response();
+$pdo = null;
+
+try {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        $response->error('Method not allowed.', [], 405);
+    }
+
+    $input = json_decode(file_get_contents('php://input'), true);
+    $email = is_string($input['email'] ?? null) ? trim($input['email']) : '';
+    if (strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $response->error('Enter a valid email address.', [], 400);
+    }
+
+    require_once dirname(__DIR__) . '/config/database.php';
+    require_once dirname(__DIR__) . '/config/audit_log.php';
+    require_once dirname(__DIR__) . '/models/User.php';
+    require_once dirname(__DIR__) . '/models/PasswordResetToken.php';
+
+    $pdo = getDB();
+    if (random_int(1, 100) === 1) {
+        $pdo->exec('DELETE FROM password_reset_request_limits WHERE expires_at <= NOW() ORDER BY expires_at LIMIT 200');
+    }
+
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $pdo->beginTransaction();
+    $allowed = consumeResetRequest($pdo, hash('sha256', 'ip:' . $ip), 20, 900)
+        && consumeResetRequest($pdo, hash('sha256', 'email:' . strtolower($email)), 1, 60);
+    $pdo->commit();
+    if (!$allowed) {
+        $response->error('Too many requests. Please wait before requesting another code.', [], 429);
+    }
+
+    $user = (new User($pdo))->getUserByEmail($email);
+    $token = bin2hex(random_bytes(50));
+    $reset = $user ? (new PasswordResetToken($pdo))->createResetToken((int)$user['id'], $token) : null;
+
+    // Finish the public response before SMTP when the server supports it.
+    $notify = static function () use ($pdo, $user, $reset): void {
+        $sent = false;
+        if ($reset) {
+            try {
+                require_once dirname(__DIR__) . '/helpers/EmailHelper.php';
+                $sent = (new EmailHelper())->sendPasswordResetCode($user['email'], $reset['code'], $user['full_name'] ?? 'User');
+            } catch (Throwable $e) {
+                error_log('Password reset email delivery failed.');
+            }
+        }
+
+        auditLog([
+            'pdo' => $pdo,
+            'user_id' => $user ? (int)$user['id'] : null,
+            'role' => (string)($user['role'] ?? 'unknown'),
+            'action' => 'password_reset_request',
+            'module' => 'auth',
+            'status' => $sent ? 'success' : 'failed',
+            'description' => $sent ? 'Password reset code issued and email sent' : 'Password reset email was not sent',
+        ]);
+    };
+
+    if (function_exists('fastcgi_finish_request')) {
+        register_shutdown_function(static function () use ($notify): void {
+            fastcgi_finish_request();
+            $notify();
+        });
+    } else {
+        $notify();
+    }
+
+    $response->success(['token' => $token], 'If an account exists, a verification code will be sent to that email.');
+} catch (Throwable $e) {
+    if ($pdo && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log('Password reset request failed: ' . $e->getMessage());
+    $response->error('Unable to process the request. Please try again.', [], 500);
+}

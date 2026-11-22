@@ -4,6 +4,7 @@
 
 # Enable rewrite engine
 RewriteEngine On
+RewriteRule ^uploads/school_submissions(?:/|$) - [F,NC,L]
 
 # Pass Authorization header to PHP
 RewriteCond %{HTTP:Authorization} .

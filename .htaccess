@@ -17,6 +17,7 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteBase /QRES-api/
+    RewriteRule ^(?:api/uploads/school_submissions|uploads/(?:calendar|tuition)-supporting-docs)(?:/|$) - [F,NC]
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
 </IfModule>

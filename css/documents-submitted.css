@@ -418,12 +418,11 @@ body {
 
     .page-header { padding: 14px 16px; }
     .page-header-left h1 { font-size: 17px; }
-    .page-header-right { width: 100%; justify-content: flex-start; gap: 8px; }
-    .page-header-right .btn {
-        flex: 1 1 auto;
-        justify-content: center;
-        padding: 8px 12px;
-        font-size: 12px;
+    .page-header-right { width: 100%; justify-content: flex-end; gap: 8px; }
+    .documents-page .notification-dropdown {
+        right: 0;
+        width: min(360px, calc(100vw - 32px));
+        max-height: min(480px, calc(100dvh - 160px));
     }
 }
 
@@ -819,10 +818,8 @@ body {
 .dsd-body {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: auto;
     padding: 0;
-    display: flex;
-    flex-direction: column;
 }
 
 /* ── Two-column layout: sidebar + preview ── */
@@ -1071,10 +1068,8 @@ body {
 
 /* ── Tuition preview — official-document rendering ──────────────────────
    The .paper / .tf-* classes used inside .ads-tf-doc come from
-   school-portal-tuition.css (loaded dynamically by
-   ensureTuitionPreviewStyles()) so the admin preview matches the real
-   document exactly. These rules only cover the small amount of
-   admin-only chrome wrapped around that content. */
+   school-portal-tuition.css. These rules style the administrative
+   details around the document. */
 .ads-tf-doc {
     font-family: var(--ds-font);
 }
@@ -1114,9 +1109,7 @@ body {
 }
 /* ── Tuition sidebar — Supporting Documents list ─────────────────────
    Admin-facing list of files the school actually uploaded through the
-   builder's Supporting Documents Checklist (see
-   loadTuitionSupportingDocsList() / _renderTuitionSupportingDocsList()
-   in documents-submitted-all.js). */
+   supporting documents checklist. */
 .ads-tf-supp-list {
     display: grid;
     gap: 8px;
@@ -1184,6 +1177,7 @@ body {
     background: #eef2ff;
     color: #4338ca;
     font-family: inherit;
+    text-decoration: none;
     transition: all .15s;
     white-space: nowrap;
 }
@@ -1315,12 +1309,28 @@ body {
 }
 
 /* ── Print host ─────────────────────────────────────────────────────── */
-#adsPrintHost .doc-page {
+.ads-document-tab {
+    margin: 0;
+    height: auto;
+    min-height: 100vh;
+    overflow: auto;
+    background: #e8ecf0;
+}
+
+.ads-document-tab #adsPrintHost {
+    padding: 20px 12px;
+}
+
+#adsPrintHost [hidden] {
+    display: none !important;
+}
+
+#adsPrintHost .doc-page:not([hidden]) {
     display: block !important;
     margin-bottom: 0;
 }
 
-#adsPrintHost .paper {
+#adsPrintHost .paper:not([hidden]) {
     background: #fff;
     width: min(794px, 100%);
     min-height: 1123px;
@@ -1439,6 +1449,10 @@ body {
         display: block !important;
         margin: 0 !important;
         padding: 0 !important;
+    }
+
+    #adsPrintHost .ads-calendar-package-level > h3 {
+        display: none;
     }
 
     html, body {
@@ -1729,30 +1743,6 @@ body {
 
 .dsd-modal-head-actions {
     display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: center;
-    gap: 14px;
-    position: absolute;
-    z-index: 5;
-    top: 160px;
-    right: 24px;
-    width: min(300px, 28vw);
-    margin: 0;
-    flex-shrink: 0;
-}
-
-.dsd-modal-head-actions > button {
-    width: 100%;
-    min-height: 52px;
-    justify-content: center;
-    font-size: 13px;
-}
-
-.dsd-modal.preview-open .dsd-modal-head-actions {
-    position: static;
-    width: auto;
-    flex-direction: row;
     align-items: center;
     justify-content: flex-end;
     gap: 6px;
@@ -1760,15 +1750,15 @@ body {
     flex-wrap: wrap;
 }
 
-.dsd-modal.preview-open .dsd-modal-head-actions > button {
-    width: auto;
-    min-height: 0;
+.dsd-btn-print[hidden] {
+    display: none;
 }
 
 /* Modal fixed footer */
 .dsd-modal-footer {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 10px;
     padding: 12px 20px;
     border-top: 1px solid #e2e8f0;
@@ -1778,94 +1768,93 @@ body {
     box-shadow: 0 -4px 12px rgba(15, 23, 42, .04);
 }
 
-.dsd-footer-group {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
+.dsd-modal-footer[hidden],
+.dsd-modal-footer button[hidden] {
+    display: none;
 }
 
-.dsd-footer-group .dsf-label {
-    white-space: nowrap;
+.dsd-modal-footer .dsf-msg {
+    flex: 1 1 220px;
+    margin-right: auto;
 }
 
-.dsd-footer-status {
-    gap: 10px;
-    padding: 7px 10px;
-    border: 1px solid #c9dbf3;
-    border-radius: 10px;
-    background: #fff;
-}
-
-.dsd-footer-status-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-}
-
-.dsd-footer-status-copy .dsf-label {
-    color: #123763;
-    font-size: 13px;
-}
-
-.dsf-status-help {
-    padding-left: 20px;
-    color: #64748b;
-    font-size: 10px;
-    line-height: 1.2;
-    white-space: nowrap;
-}
-
-.dsd-footer-select {
-    width: auto !important;
-    min-width: 200px;
-    min-height: 40px;
-    padding: 8px 12px !important;
-    border: 1.5px solid #a8c0df !important;
-    border-radius: 8px !important;
-    color: #123763 !important;
-    font-size: 13px !important;
-    font-weight: 700;
-    background-color: #f8fbff !important;
-}
-
-.dsd-footer-remarks {
-    flex: 1;
-    min-width: 200px;
-}
-
-.dsd-footer-input {
-    flex: 1;
-    width: 100% !important;
-    border: 1.5px solid #e2e8f0;
-    border-radius: 10px;
-    background: #fff;
-    color: #0f172a;
-    font-size: 13px;
-    padding: 9px 12px;
-    font-family: var(--ds-font);
-    outline: none;
-    min-height: 40px;
-    box-sizing: border-box;
-}
-
-.dsd-footer-input:focus {
-    border-color: var(--ds-blue);
-}
-
-.dsd-modal-footer-right {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-left: auto;
-    flex-shrink: 0;
-}
-
-.dsd-modal-footer-right .dsf-btn-save {
+.dsd-modal-footer .dsf-btn-save,
+.dsd-correction-actions .dsf-btn-save {
+    justify-content: center;
     min-height: 42px;
-    padding: 9px 18px;
-    box-shadow: 0 2px 5px rgba(36, 86, 164, .2);
-    white-space: nowrap;
+    padding: 9px 16px;
+}
+
+.dsf-btn-return {
+    background: #fff;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+}
+
+#adsCorrectionSubmit {
+    background: #b91c1c;
+    color: #fff;
+    border-color: #b91c1c;
+}
+
+.dsd-correction-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(460px, calc(100vw - 32px));
+    height: fit-content;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 20px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    box-shadow: 0 14px 48px rgba(15, 23, 42, .24);
+    color: #0f172a;
+    font-family: var(--ds-font);
+}
+
+.dsd-correction-dialog::backdrop {
+    background: rgba(15, 23, 42, .42);
+}
+
+.dsd-correction-dialog form {
+    display: grid;
+    gap: 10px;
+}
+
+.dsd-correction-dialog h2 {
+    margin: 0 0 4px;
+    font-size: 18px;
+}
+
+.dsd-correction-dialog textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+    resize: vertical;
+}
+
+.dsd-correction-note {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dsd-correction-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.dsf-btn-cancel {
+    background: #f1f5f9;
+    color: #334155;
 }
 
 /* Preview panel toggle ────────────────────────────────────────────── */
@@ -1905,38 +1894,13 @@ body {
         grid-row: 1;
     }
     .dsd-modal-head-actions {
-        position: static;
         grid-column: 1 / -1;
         grid-row: 2;
-        width: auto;
         margin: 0;
-        flex-direction: row;
-        align-items: center;
-        justify-content: flex-end;
-        gap: 6px;
-        flex-wrap: wrap;
-    }
-    .dsd-modal-head-actions > button {
-        width: auto;
-        min-height: 0;
     }
     .dsd-modal-head .ds-close-btn {
         grid-column: 2;
         grid-row: 1;
-    }
-    .dsd-layout.preview-hidden .dsd-sidebar {
-        padding-right: 0;
-    }
-    .dsd-footer-status {
-        width: 100%;
-        justify-content: space-between;
-    }
-    .dsd-footer-select {
-        flex: 1;
-        min-width: 0;
-    }
-    .dsd-footer-remarks {
-        flex: 1 1 100%;
     }
 }
 
@@ -1993,17 +1957,8 @@ body {
     .dsd-modal-footer {
         align-items: stretch;
     }
-    .dsd-footer-group,
-    .dsd-footer-remarks {
-        width: 100%;
-    }
-    .dsd-footer-select {
-        width: 100% !important;
-    }
-    .dsd-modal-footer-right {
-        margin-left: 0;
-        width: 100%;
-        justify-content: space-between;
+    .dsd-modal-footer .dsf-btn-save {
+        flex: 1 0 auto;
     }
     .ads-download-dropdown {
         min-width: 0;
@@ -2046,52 +2001,6 @@ body {
    in a small isolated box. */
 .ads-table-wrap {
     overflow-x: auto;
-}
-
-/* Permit file chips + generic doc file chip, shown in the Details column */
-.ads-permit-table-files {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.ads-permit-file-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #2456a4;
-    background: #eaf0fb;
-    border: 1px solid #dde6f5;
-    border-radius: 20px;
-    padding: 3px 10px 3px 8px;
-    cursor: pointer;
-    transition: background-color .12s;
-}
-
-.ads-permit-file-chip:hover {
-    background: #dbeafe;
-}
-
-.ads-permit-chip-name {
-    max-width: 160px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.ads-doc-table-file {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 12.5px;
-    color: #475569;
-}
-
-/* Cells that hold wrapping content (file chips) shouldn't force nowrap */
-.ads-cal-table-details-cell {
-    white-space: normal;
 }
 
 .ads-cal-table {
@@ -2147,12 +2056,6 @@ body {
     display: inline-flex;
 }
 
-.ads-permit-row-apptype {
-    font-size: 11.5px;
-    color: #64748b;
-    margin-top: 4px;
-}
-
 .ads-edit-req-badge-sm {
     margin-left: 6px;
 }
@@ -2177,7 +2080,12 @@ body {
 }
 
 /* ── Department-level color chips ── */
-/* Base chip styles — applied on top of ds-doc-type-chip */
+.ads-level-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
 .ads-cal-level-chip {
     font-weight: 700;
     border-radius: 7px;

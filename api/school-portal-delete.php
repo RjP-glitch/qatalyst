@@ -63,14 +63,12 @@ try {
         jsonError('Only pending or under-review submissions can be deleted.', 403);
     }
 
-    // Delete the file from disk
-    $basePath = dirname(__DIR__);
-    $absPath  = $basePath . '/' . $sub['file_path'];
-    if (file_exists($absPath)) @unlink($absPath);
+    $del = $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid AND status = :status");
+    $del->execute([':id' => $id, ':uid' => $userId, ':status' => $sub['status']]);
+    if ($del->rowCount() === 0) jsonError('The submission changed. Refresh the page and try again.', 409);
 
-    // Delete the DB record
-    $del = $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid");
-    $del->execute([':id' => $id, ':uid' => $userId]);
+    $absPath = dirname(__DIR__) . '/' . $sub['file_path'];
+    if (is_file($absPath)) @unlink($absPath);
 
     $typeLabels = [
         'tuition' => 'Tuition Fee Increase', 'no_tuition' => 'No Tuition Fee Increase',

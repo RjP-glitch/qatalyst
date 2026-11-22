@@ -40,10 +40,65 @@ function normCat(string $s): string {
     return trim(preg_replace('/\s+/', ' ', $s));
 }
 
+function liveWorkshopResponsesAvailable(PDO $pdo): bool
+{
+    // Installations that use Excel imports exclusively omit the live evaluation tables.
+    $tables = $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (
+            'workshop_days', 'evaluation_submissions', 'evaluation_answers',
+            'evaluation_speaker_answers', 'resource_speakers'
+        )");
+    return (int)$tables->fetchColumn() === 5;
+}
+
+$submissionId = filter_input(INPUT_GET, 'submission_id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+if (isset($_GET['submission_id']) && !$submissionId) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Invalid submission reference.']);
+    exit;
+}
+
 // ─── DELETE ───────────────────────────────────────────────────��───────────────
 if ($_SERVER['REQUEST_METHOD'] === 'DELETE') {
     // Require 'programs' permission to delete responses
     requirePermission('programs', $authUser);
+    if ($submissionId) {
+        requirePermission('responses', $authUser);
+        try {
+            if (!liveWorkshopResponsesAvailable($pdo)) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Response not found']);
+                exit;
+            }
+            $pdo->beginTransaction();
+            $lookup = $pdo->prepare('SELECT participant_id FROM evaluation_submissions WHERE id = ? FOR UPDATE');
+            $lookup->execute([$submissionId]);
+            $participantId = $lookup->fetchColumn();
+            if ($participantId === false) {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Response not found']);
+                exit;
+            }
+
+            $pdo->prepare('DELETE FROM evaluation_answers WHERE submission_id = ?')->execute([$submissionId]);
+            $pdo->prepare('DELETE FROM evaluation_speaker_answers WHERE submission_id = ?')->execute([$submissionId]);
+            $pdo->prepare('UPDATE workshop_participants SET response_id = (
+                SELECT MAX(id) FROM evaluation_submissions WHERE participant_id = ? AND id <> ?
+            ) WHERE id = ? AND response_id = ?')->execute([$participantId, $submissionId, $participantId, $submissionId]);
+            $pdo->prepare('DELETE FROM evaluation_submissions WHERE id = ?')->execute([$submissionId]);
+            $pdo->commit();
+            echo json_encode(['success' => true, 'message' => 'Response deleted']);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('Live evaluation delete failed: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Unable to delete the response.']);
+        }
+        exit;
+    }
     
     $participant_id = isset($_GET['participant_id']) ? intval($_GET['participant_id']) : 0;
     if (!$participant_id) {
@@ -517,9 +572,87 @@ try {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    //  SINGLE PARTICIPANT DETAIL  — ?participant_id=X
+    //  LIVE WORKSHOP RESPONSES AND SUBMISSION DETAILS
     // ═══════════════════════════════════════════════════════════════════════════
+    if ($submissionId || ($workshop_day_id && !$program_id && !isset($_GET['participant_id']))) {
+        requirePermission('responses', $authUser);
+        if (!liveWorkshopResponsesAvailable($pdo)) {
+            if ($submissionId) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Response not found']);
+            } else {
+                echo json_encode(['success' => true, 'data' => [], 'count' => 0]);
+            }
+            exit;
+        }
+
+        $sql = 'SELECT es.id, es.participant_id, es.submitted_at, es.average_score,
+                       wp.full_name, wp.sex, wp.participant_type, wp.designation, wp.school_office, wp.email
+                FROM evaluation_submissions es
+                JOIN workshop_days wd ON wd.id = es.workshop_day_id
+                JOIN workshop_participants wp ON wp.id = es.participant_id AND wp.workshop_id = wd.workshop_id';
+        if ($submissionId) {
+            $stmt = $pdo->prepare($sql . ' WHERE es.id = ?');
+            $stmt->execute([$submissionId]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Response not found']);
+                exit;
+            }
+
+            $answers = $pdo->prepare('
+                SELECT q.question_text, c.name AS category, a.rating_value, a.text_value, a.select_value
+                FROM evaluation_answers a
+                JOIN evaluation_questions q ON q.id = a.question_id
+                LEFT JOIN evaluation_question_categories c ON c.id = q.category_id
+                WHERE a.submission_id = ?
+                ORDER BY c.display_order, q.display_order, q.id
+            ');
+            $answers->execute([$submissionId]);
+            $ratings = [];
+            $feedback = [];
+            foreach ($answers as $answer) {
+                if ($answer['rating_value'] !== null || $answer['select_value'] !== null) {
+                    $ratings[$answer['category'] ?? 'General'][] = [
+                        'question' => $answer['question_text'],
+                        'value' => $answer['rating_value'] ?? $answer['select_value'],
+                    ];
+                }
+                if ($answer['text_value'] !== null && $answer['text_value'] !== '') {
+                    $feedback[] = $answer['text_value'];
+                }
+            }
+            $speakers = $pdo->prepare('
+                SELECT rs.name, q.question_text, a.rating_value
+                FROM evaluation_speaker_answers a
+                JOIN resource_speakers rs ON rs.id = a.resource_speaker_id
+                JOIN evaluation_questions q ON q.id = a.question_id
+                WHERE a.submission_id = ?
+                ORDER BY rs.speaker_number, q.display_order, q.id
+            ');
+            $speakers->execute([$submissionId]);
+            foreach ($speakers as $answer) {
+                $ratings[$answer['name']][] = ['question' => $answer['question_text'], 'rating' => $answer['rating_value']];
+            }
+
+            $row['average_rating'] = $row['average_score'];
+            $row['ratings'] = $ratings;
+            $row['feedback'] = implode(' | ', $feedback);
+            echo json_encode(['success' => true, 'data' => $row]);
+            exit;
+        }
+
+        $stmt = $pdo->prepare($sql . ' WHERE es.workshop_day_id = ? ORDER BY es.submitted_at DESC, es.id DESC');
+        $stmt->execute([$workshop_day_id]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        echo json_encode(['success' => true, 'data' => $rows, 'count' => count($rows)]);
+        exit;
+    }
+
+    // Excel imports use respondent IDs, which are independent of submission IDs.
     if (isset($_GET['participant_id'])) {
+        requirePermission('responses', $authUser);
         $participant_id = intval($_GET['participant_id']);
 
         $rStmt = $pdo->prepare("
@@ -578,6 +711,7 @@ try {
     //  PROGRAM RECORD PATH  — ?program_id=X  (Excel-imported respondent list)
     // ═══════════════════════════════════════════════════════════════════════════
     if ($program_id) {
+        requirePermission('responses', $authUser);
         $daySheet = $_GET['day_sheet'] ?? null;
 
         $sql    = "SELECT id, respondent_name AS full_name, sex, participant_type,

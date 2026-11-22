@@ -7,7 +7,9 @@
     <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;0,700;1,400;1,600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-    <link rel="stylesheet" href="css/school-portal-tuition.css?v17" />
+    <link rel="stylesheet" href="css/school-portal-document-builder.css?v1" />
+    <link rel="stylesheet" href="css/school-portal-tuition.css?v19" />
+    <link rel="stylesheet" href="css/school-portal-notifications.css" />
     <style>
 /* ═══════════════════════════════════════════════════════════════════
    OFFICIAL DEPED LETTERHEAD STYLES — faithfully matches Word docs
@@ -385,8 +387,7 @@
         <div class="saved-docs-view" id="tfSavedDocsView">
             <div class="saved-docs-header">
                 <div class="saved-docs-toolbar">
-                    <label class="sr-only" for="tfSavedDocsStatusFilter">Filter tuition documents by status</label>
-                    <select id="tfSavedDocsStatusFilter" class="saved-docs-select-filter" onchange="filterSavedDocs(this.value)">
+                    <select id="tfSavedDocsStatusFilter" aria-label="Filter tuition documents by status" class="saved-docs-select-filter" onchange="filterSavedDocs(this.value)">
                         <option value="all">All statuses</option>
                         <option value="draft">Draft</option>
                         <option value="pending">Pending</option>
@@ -396,10 +397,10 @@
                     </select>
                     <div class="sub-search-wrap">
                         <i class="fa-solid fa-magnifying-glass"></i>
-                        <input id="tfSavedDocsSearch" type="search" placeholder="Search by title or status"
+                        <input id="tfSavedDocsSearch" type="search" aria-label="Search tuition fee documents" placeholder="Search by title or status"
                             oninput="handleTuitionDocsSearch(this.value)" />
                     </div>
-                    <button class="tba-btn tba-primary saved-docs-create-btn" onclick="openTuitionBuilder()">
+                    <button class="saved-docs-create-btn" onclick="openTuitionBuilder()">
                         <i class="fa-solid fa-plus"></i> Create New Tuition Fee Document
                     </button>
                 </div>
@@ -417,8 +418,7 @@
             <!-- TOP BAR -->
             <div class="top-bar">
                 <div class="top-bar-left">
-                    <button class="tba-btn tba-ghost" onclick="backToTuitionDocs()" title="Back to My Documents"
-                        style="padding:7px 10px;">
+                    <button class="builder-back-btn" onclick="backToTuitionDocs()" title="Back to My Documents" aria-label="Back to My Documents">
                         <i class="fa-solid fa-arrow-left"></i>
                     </button>
                     <div class="top-bar-icon"><i class="fa-solid fa-file-invoice-dollar"></i></div>
@@ -542,15 +542,6 @@
 
                     <!-- SECTION: School Info (Step 2) -->
                     <div class="tf-form-section tf-fs-hidden" id="tfFsInfo">
-                        <div class="form-section">
-                            <div class="form-section-hdr"><i class="fa-solid fa-image"></i>Logo (appears on all pages)</div>
-                            <div class="logo-upload-area" id="tfLogoUploadArea" onclick="document.getElementById('tfLogoFile').click()">
-                                <input type="file" id="tfLogoFile" accept="image/*" onchange="tfHandleLogo(event)" onclick="event.stopPropagation()" />
-                                <img id="tfLogoPreview" class="logo-preview" src="" style="display:none" />
-                                <div class="logo-placeholder-icon" id="tfLogoIcon"><i class="fa-solid fa-image"></i></div>
-                                <div class="logo-upload-text">Click to upload school logo<br><span style="font-size:10px;color:#9ca3af">PNG, JPG · 80×80 ideal</span></div>
-                            </div>
-                        </div>
                         <div class="form-section">
                             <div class="form-section-hdr"><i class="fa-solid fa-school"></i>School Information</div>
                             <div class="fg"><label>School Name</label><input id="tfSchoolName" placeholder="e.g. Marian College of Baliuag, Inc." oninput="tfLiveUpdate()" /></div>
@@ -2842,6 +2833,7 @@
 </script>
 <script src="js/config.js?v5"></script>
 <script src="js/school-portal-permissions.js"></script>
-<script src="js/school-portal-tuition.js?v23"></script>
+<script src="js/school-portal-tuition.js?v27"></script>
+    <script src="js/school-portal-notifications.js?v3"></script>
 </body>
 </html>

@@ -93,8 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $allowed = [
         'categories', 'speaker_slots', 'speaker_criteria',
         'feedback_columns', 'respondent_info_cols',
-        'excluded_keywords', 'scale_candidates',
-        'result_thresholds', 'skip_sheets',
+        'excluded_keywords', 'skip_sheets',
         'sheet_overrides',
     ];
 

@@ -12,7 +12,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
-    <link rel="stylesheet" href="css/school-portal-permit.css?v10">
+    <link rel="stylesheet" href="css/school-portal-document-builder.css?v1">
+    <link rel="stylesheet" href="css/school-portal-permit.css?v11">
     <link rel="stylesheet" href="css/school-portal-notifications.css" />
 </head>
 <body data-portal-mode="separate" data-default-tab="permit">
@@ -92,7 +93,7 @@
     <div class="main-content">
 
         <!-- Page Header -->
-        <div class="page-header">
+        <div class="page-header" id="permitPageHeader">
             <div class="page-header-left">
                 <h1><i class="fa-solid fa-file-shield"></i> School Permit</h1>
                 <p>DECS Form No. GPR-3 · Government Authority to Operate / Recognition</p>
@@ -104,73 +105,66 @@
             </div>
         </div>
 
-        <!-- Content -->
-        <div class="submissions-content">
-
-            <!-- ══ APPLICATIONS LIST VIEW ═══════════════════════════════════ -->
-            <div class="permit-view active" id="appsView">
-                <div class="saved-docs-header">
-                    <div class="saved-docs-toolbar">
-                        <label class="sr-only" for="permitAppsStatusFilter">Filter permit applications by status</label>
-                        <select id="permitAppsStatusFilter" class="saved-docs-select-filter" onchange="filterApps(this.value)">
-                            <option value="all">All statuses</option>
-                            <option value="pending">Pending</option>
-                            <option value="review">Under Review</option>
-                            <option value="approved">Approved</option>
-                            <option value="returned">Returned</option>
-                        </select>
-                        <div class="sub-search-wrap">
-                            <i class="fa-solid fa-magnifying-glass"></i>
-                            <input type="search" aria-label="Search permit applications" placeholder="Search applications…" oninput="handleAppsSearch(this.value)">
-                        </div>
-                        <button class="btn btn-primary saved-docs-create-btn" id="btnNewApplication" onclick="showWizardView()">
-                            <i class="fa-solid fa-plus"></i> New Permit Application
-                        </button>
+        <!-- Applications list -->
+        <div class="permit-view saved-docs-view active" id="appsView">
+            <div class="saved-docs-header">
+                <div class="saved-docs-toolbar">
+                    <select id="permitAppsStatusFilter" aria-label="Filter permit applications by status" class="saved-docs-select-filter" onchange="filterApps(this.value)">
+                        <option value="all">All statuses</option>
+                        <option value="pending">Pending</option>
+                        <option value="review">Under Review</option>
+                        <option value="approved">Approved</option>
+                        <option value="returned">Returned</option>
+                    </select>
+                    <div class="sub-search-wrap">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <input type="search" aria-label="Search permit applications" placeholder="Search applications" oninput="handleAppsSearch(this.value)">
                     </div>
+                    <button class="saved-docs-create-btn" id="btnNewApplication" onclick="showWizardView()">
+                        <i class="fa-solid fa-plus"></i> New Permit Application
+                    </button>
                 </div>
-
-                <div id="appsContent" class="saved-docs-content" aria-live="polite"></div>
             </div>
 
-            <!-- ══ WIZARD VIEW ══════════════════════════════════════════════ -->
-            <div class="permit-view" id="wizardView">
-                <div class="wizard-card">
+            <div id="appsContent" class="saved-docs-content" aria-live="polite"></div>
+        </div>
 
-                    <!-- Header -->
-                    <div class="wizard-card-header">
-                        <div>
-                            <h3><i class="fa-solid fa-file-shield"></i> School Permit Submission</h3>
-                            <div class="wizard-subtitle">DECS Form No. GPR-3 · Government Authority to Operate / Recognition</div>
-                        </div>
-                        <button class="upload-modal-close" onclick="resetWizard(); showAppsView();" title="Back to applications">
-                            <i class="fa-solid fa-xmark"></i>
-                        </button>
+        <!-- Permit builder -->
+        <div class="permit-view" id="wizardView">
+            <div class="top-bar">
+                <div class="top-bar-left">
+                    <button class="builder-back-btn" onclick="resetWizard(); showAppsView();" title="Back to applications" aria-label="Back to applications">
+                        <i class="fa-solid fa-arrow-left"></i>
+                    </button>
+                    <div class="top-bar-icon"><i class="fa-solid fa-file-shield"></i></div>
+                    <div>
+                        <div class="top-bar-title">School Permit Application Builder</div>
+                        <div class="top-bar-sub">DECS Form No. GPR-3</div>
                     </div>
+                </div>
+                <button class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open navigation">
+                    <i class="fa-solid fa-bars"></i>
+                </button>
+            </div>
 
-                    <!-- Step indicator -->
-                    <div class="wizard-steps">
-                        <div class="wstep active" id="wstep-1">
-                            <div class="wstep-num">1</div>
-                            <div class="wstep-label">School Info</div>
-                        </div>
-                        <div class="wstep-line"></div>
-                        <div class="wstep inactive" id="wstep-2">
-                            <div class="wstep-num">2</div>
-                            <div class="wstep-label">Checklist</div>
-                        </div>
-                        <div class="wstep-line"></div>
-                        <div class="wstep inactive" id="wstep-3">
-                            <div class="wstep-num">3</div>
-                            <div class="wstep-label">Upload Files</div>
-                        </div>
-                        <div class="wstep-line"></div>
-                        <div class="wstep inactive" id="wstep-4">
-                            <div class="wstep-num">4</div>
-                            <div class="wstep-label">Review</div>
-                        </div>
-                    </div>
+            <div class="permit-workspace">
+                <ol class="wizard-steps" aria-label="Application steps">
+                    <li class="wstep active" id="wstep-1" aria-current="step">
+                        <span class="wstep-num" aria-hidden="true">1</span><span class="wstep-label">School Info</span>
+                    </li>
+                    <li class="wstep" id="wstep-2">
+                        <span class="wstep-num" aria-hidden="true">2</span><span class="wstep-label">Checklist</span>
+                    </li>
+                    <li class="wstep" id="wstep-3">
+                        <span class="wstep-num" aria-hidden="true">3</span><span class="wstep-label">Upload Files</span>
+                    </li>
+                    <li class="wstep" id="wstep-4">
+                        <span class="wstep-num" aria-hidden="true">4</span><span class="wstep-label">Review</span>
+                    </li>
+                </ol>
 
-                    <div id="wizardMsg" style="display:none;margin:0 24px;"></div>
+                <div class="permit-form-panel" id="permitFormPanel">
+                    <div id="wizardMsg" role="status" style="display:none;"></div>
 
                     <!-- ── Step 1: School Info ── -->
                     <div class="wizard-panel active" id="wpanel-1">
@@ -225,7 +219,7 @@
 
                     <!-- ── Step 2: Checklist ── -->
                     <div class="wizard-panel" id="wpanel-2">
-                        <div class="upload-modal-body checklist-body">
+                        <div class="upload-modal-body">
                             <div class="wizard-section-title"><i class="fa-solid fa-list-check"></i> Requirements Checklist</div>
                             <p class="checklist-intro">Check all items you have prepared. Unchecked items will be noted in your submission for the SDO evaluator's attention.</p>
                             <div id="gpr3-checklist"></div>
@@ -309,10 +303,8 @@
                             </button>
                         </div>
                     </div>
-
                 </div>
             </div>
-
         </div>
     </div>
 </div>
@@ -434,7 +426,7 @@
 
 <script src="js/config.js?v5"></script>
 <script src="js/school-portal-permissions.js"></script>
-<script src="js/school-portal-permit.js?v8"></script>
+<script src="js/school-portal-permit.js?v11"></script>
 <script src="js/school-portal-notifications.js?v3"></script>
 
 </body>

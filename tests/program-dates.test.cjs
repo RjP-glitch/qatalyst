@@ -136,5 +136,44 @@ async function checkEditFlow() {
     assert.equal(element('erDates').readOnly, false);
 }
 
-checkEditFlow().then(() => console.log('PASS: Standalone script loading, card/table rendering, summary ranges, container saves, live date updates, legacy imports, and invalid range validation'))
+async function checkLiveResponses() {
+    const elements = new Map();
+    const requests = [];
+    const element = id => {
+        if (!elements.has(id)) elements.set(id, { innerHTML: '', classList: { add() {} } });
+        return elements.get(id);
+    };
+    const context = vm.createContext({
+        CONFIG: { API_URL: '/api' }, window: { addEventListener() {} }, confirm: () => true,
+        localStorage: { getItem: () => null },
+        document: { getElementById: element, addEventListener() {}, createElement: () => ({
+            set textContent(value) { this.innerHTML = String(value).replaceAll('<', '&lt;').replaceAll('>', '&gt;'); },
+        }) },
+        fetch: async (url, options) => {
+            requests.push([url, options.method || 'GET']);
+            return { json: async () => ({ success: true, data: {
+                full_name: 'Live Fixture', designation: '<fixture>',
+                ratings: { General: [{ question: 'Choice', value: '<answer>' }] },
+            } }) };
+        },
+    });
+    load(context, 'programs.js');
+    vm.runInContext("State.isRecord = false; State.filteredResponses = [{ id: 12, participant_id: 54, full_name: 'Live Fixture' }]; showAlert = () => {}; loadWorkshopResponses = () => {};", context);
+    context.renderResponsesTable();
+    assert.match(element('responsesTableBody').innerHTML, /viewResponseDetail\(12, true\)/);
+    assert.match(element('responsesTableBody').innerHTML, /deleteResponse\(12, true\)/);
+    await context.viewResponseDetail(12, true);
+    assert.match(element('responseDetailContent').innerHTML, /&lt;fixture&gt;/);
+    assert.match(element('responseDetailContent').innerHTML, /&lt;answer&gt;/);
+    await context.deleteResponse(12, true);
+    await context.viewResponseDetail(54);
+    assert.deepEqual(requests, [
+        ['/api/responses.php?submission_id=12', 'GET'],
+        ['/api/responses.php?submission_id=12', 'DELETE'],
+        ['/api/responses.php?participant_id=54', 'GET'],
+    ]);
+}
+
+Promise.all([checkEditFlow(), checkLiveResponses()])
+    .then(() => console.log('PASS: Program dates and separate live and imported response actions'))
     .catch(error => { console.error(error); process.exitCode = 1; });

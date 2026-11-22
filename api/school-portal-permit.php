@@ -57,11 +57,13 @@ function jsonError($msg, $code = 400): void {
 }
 
 function normalizePermitStatus(?string $status): string {
-    $value = strtolower(trim((string)$status));
+    $value = strtolower(str_replace(['_', '-'], ' ', trim((string)$status)));
     $map = [
         'pending review'          => 'pending',
         'under review'            => 'review',
+        'rejected'                => 'returned',
         'returned for correction' => 'returned',
+        'returned for revision'   => 'returned',
     ];
     return $map[$value] ?? $value;
 }
@@ -423,7 +425,7 @@ function storePermitFile(array $file, string $originalName, int $userId): array 
  * a freshly generated permit_batch_id so they're grouped as one application.
  */
 function handlePermitUpload(array $user, int $userId): void {
-    $submitterName = trim((string)($user['full_name'] ?? $user['email'] ?? 'School'));
+    $submitterName = trim((string)($user['full_name'] ?? '')) ?: trim((string)($user['email'] ?? '')) ?: 'School';
 
     $files = [];
     if (!empty($_FILES['files']) && is_array($_FILES['files']['name'] ?? null)) {
@@ -511,10 +513,10 @@ function handlePermitUpload(array $user, int $userId): void {
             $stmt = $pdo->prepare("
                 INSERT INTO school_submissions
                     (user_id, school_id, private_school_id, district_id, type, title, file_name, file_path, file_size,
-                     document_type, school_year, history_json, status, submitted_at)
+                     document_type, school_year, history_json, status, submitted_at, submitted_by)
                 VALUES
                     (:user_id, :school_id, :private_school_id, :district_id, 'permit', :title, :file_name, :file_path, :file_size,
-                     :document_type, :school_year, :history_json, 'pending', :submitted_at)
+                     :document_type, :school_year, :history_json, 'pending', :submitted_at, :submitted_by)
             ");
             $stmt->execute([
                 ':user_id'           => $userId,
@@ -529,6 +531,7 @@ function handlePermitUpload(array $user, int $userId): void {
                 ':school_year'       => $schoolYear,
                 ':history_json'      => $historyJson,
                 ':submitted_at'      => $submittedAt,
+                ':submitted_by'      => $submitterName,
             ]);
             $insertedIds[] = (int)$pdo->lastInsertId();
         }
@@ -681,7 +684,7 @@ function fetchPermitBatch(PDO $pdo, int $userId, string $batchId): array {
  * still pending or under review.
  */
 function handlePermitEdit(array $user, int $userId): void {
-    $submitterName = trim((string)($user['full_name'] ?? $user['email'] ?? 'School'));
+    $submitterName = trim((string)($user['full_name'] ?? '')) ?: trim((string)($user['email'] ?? '')) ?: 'School';
 
     $batchId = trim($_POST['batch_id'] ?? '');
     if ($batchId === '') jsonError('Missing application reference.', 400);
@@ -691,8 +694,7 @@ function handlePermitEdit(array $user, int $userId): void {
     if (empty($rows)) jsonError('Application not found.', 404);
 
     foreach ($rows as $row) {
-        $status = strtolower(trim($row['status'] ?? ''));
-        if (!in_array($status, ['pending', 'pending review', 'review', 'under review', 'returned', 'returned for correction'], true)) {
+        if (!in_array(normalizePermitStatus($row['status'] ?? ''), ['pending', 'review', 'returned'], true)) {
             jsonError('This application can no longer be edited because it has already been processed.', 403);
         }
     }
@@ -718,7 +720,7 @@ function handlePermitEdit(array $user, int $userId): void {
     // showing "Returned" even after the requested correction was made.
     $wasReturned = false;
     foreach ($rows as $row) {
-        if (in_array(strtolower(trim($row['status'] ?? '')), ['returned', 'returned for correction'], true)) { $wasReturned = true; break; }
+        if (normalizePermitStatus($row['status'] ?? '') === 'returned') { $wasReturned = true; break; }
     }
 
     $pdo->beginTransaction();
@@ -823,10 +825,10 @@ function handlePermitEdit(array $user, int $userId): void {
                 $pdo->prepare("
                     INSERT INTO school_submissions
                         (user_id, school_id, private_school_id, district_id, type, title, file_name, file_path, file_size,
-                         document_type, school_year, history_json, status, submitted_at)
+                         document_type, school_year, history_json, status, submitted_at, submitted_by)
                     VALUES
                         (:user_id, :school_id, :private_school_id, :district_id, 'permit', :title, :file_name, :file_path, :file_size,
-                         :document_type, :school_year, :history_json, 'pending', :submitted_at)
+                         :document_type, :school_year, :history_json, 'pending', :submitted_at, :submitted_by)
                 ")->execute([
                     ':user_id'           => $userId,
                     ':school_id'         => $schoolId,
@@ -840,6 +842,7 @@ function handlePermitEdit(array $user, int $userId): void {
                     ':school_year'       => $schoolYear,
                     ':history_json'      => $historyJson,
                     ':submitted_at'      => $submittedAt,
+                    ':submitted_by'      => $submitterName,
                 ]);
             }
         }
@@ -883,35 +886,17 @@ function handlePermitDeleteFile(array $user, int $userId): void {
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) jsonError('File not found.', 404);
 
-    $status = strtolower(trim($row['status'] ?? ''));
-    if (!in_array($status, ['pending', 'pending review', 'review', 'under review', 'returned', 'returned for correction'], true)) {
-        jsonError('Only pending, under-review, or returned files can be removed.', 403);
+    if (!in_array(normalizePermitStatus($row['status'] ?? ''), ['pending', 'review'], true)) {
+        jsonError('Only pending or under-review permit files can be removed.', 403);
     }
+
+    $delete = $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid AND status = :status");
+    $delete->execute([':id' => $id, ':uid' => $userId, ':status' => $row['status']]);
+    if ($delete->rowCount() === 0) jsonError('The permit file changed. Refresh the page and try again.', 409);
 
     $basePath = dirname(__DIR__);
     $absPath  = $basePath . '/' . $row['file_path'];
     if (file_exists($absPath)) @unlink($absPath);
-
-    if (in_array($status, ['returned', 'returned for correction'], true)) {
-        // Removing a flagged file is itself a correction — put the remaining
-        // files in this batch back into the review queue.
-        $batchId = '';
-        if (!empty($row['history_json'])) {
-            $decoded = json_decode((string)$row['history_json'], true);
-            $meta    = extractGpr3Meta($decoded);
-            $batchId = trim((string)($meta['permit_batch_id'] ?? ''));
-        }
-        if ($batchId !== '') {
-            foreach (fetchPermitBatch($pdo, $userId, $batchId) as $siblingRow) {
-                if ((int)$siblingRow['id'] === $id) continue; // being deleted below
-                $pdo->prepare("UPDATE school_submissions SET status = 'pending', remarks = NULL WHERE id = :id AND user_id = :uid")
-                    ->execute([':id' => $siblingRow['id'], ':uid' => $userId]);
-            }
-        }
-    }
-
-    $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid")
-        ->execute([':id' => $id, ':uid' => $userId]);
 
     auditLog([
         'pdo'           => $pdo,
@@ -944,26 +929,31 @@ function handlePermitDeleteBatch(array $user, int $userId): void {
     if (empty($rows)) jsonError('Application not found.', 404);
 
     foreach ($rows as $row) {
-        $status = strtolower(trim($row['status'] ?? ''));
-        if (!in_array($status, ['pending', 'pending review', 'review', 'under review', 'returned', 'returned for correction'], true)) {
-            jsonError('Only pending, under-review, or returned applications can be deleted.', 403);
+        if (!in_array(normalizePermitStatus($row['status'] ?? ''), ['pending', 'review'], true)) {
+            jsonError('Only pending or under-review permit applications can be deleted.', 403);
         }
     }
 
-    $basePath = dirname(__DIR__);
     $pdo->beginTransaction();
     try {
+        $delete = $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid AND status = :status");
         foreach ($rows as $row) {
-            $absPath = $basePath . '/' . $row['file_path'];
-            if (file_exists($absPath)) @unlink($absPath);
-            $pdo->prepare("DELETE FROM school_submissions WHERE id = :id AND user_id = :uid")
-                ->execute([':id' => $row['id'], ':uid' => $userId]);
+            $delete->execute([':id' => $row['id'], ':uid' => $userId, ':status' => $row['status']]);
+            if ($delete->rowCount() === 0) {
+                $pdo->rollBack();
+                jsonError('The permit application changed. Refresh the page and try again.', 409);
+            }
         }
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
         error_log('school-portal-permit.php delete batch failed: ' . $e->getMessage());
         jsonError('Failed to delete the application. Please try again.', 500);
+    }
+
+    foreach ($rows as $row) {
+        $absPath = dirname(__DIR__) . '/' . $row['file_path'];
+        if (file_exists($absPath)) @unlink($absPath);
     }
 
     auditLog([

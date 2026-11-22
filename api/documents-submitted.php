@@ -11,6 +11,8 @@ require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/config/auth_middleware.php';
 require_once dirname(__DIR__) . '/config/audit_log.php';
 require_once __DIR__ . '/tuition_fee_baseline_lib.php';
+require_once dirname(__DIR__) . '/helpers/SchoolSubmissionFile.php';
+require_once __DIR__ . '/submission-indorsements-lib.php';
 
 
 setCorsHeaders();
@@ -51,6 +53,8 @@ switch ($method) {
             actionPreview($pdo);
         } elseif ($action === 'download') {
             actionDownload($pdo);
+        } elseif ($action === 'submission_file') {
+            actionSubmissionFile($pdo);
         } elseif ($action === 'list_supporting_uploads') {
             actionListSupportingUploads($pdo);
         } elseif ($action === 'download_supporting_upload') {
@@ -65,6 +69,8 @@ switch ($method) {
     case 'POST':
         if ($action === 'update') {
             actionUpdate($pdo, $body, $authUser);
+        } elseif (in_array($action, ['list_indorsements', 'save_indorsement'], true)) {
+            dsManageSubmissionIndorsements($pdo, $body, $action);
         } elseif ($action === 'approve_edit') {
             actionApproveEdit($pdo, $body, $authUser);
         } else {
@@ -108,6 +114,7 @@ function actionList(PDO $pdo): void
             ss.file_path,
             ss.file_size,
             ss.status,
+            ss.indorsement_count,
             ss.remarks,
             ss.reviewed_by,
             ss.reviewed_at,
@@ -232,19 +239,31 @@ function actionList(PDO $pdo): void
             'review'                 => 'For Endorsement',
             'endorsed'               => 'For Endorsement',
             'approved'               => 'Approved',
-            'rejected'               => 'Returned for Correction',
-            'returned for correction'=> 'Returned for Correction',
             'withdrawn'              => 'Withdrawn by School',
             'released to school'     => 'Released to School',
             'for endorsement'        => 'For Endorsement',
         ];
-        if (isset($map[$normalized])) { $r['status'] = $map[$normalized]; }
+        if (normalizeSubmissionWorkflowStatus($normalized) === 'Returned for Correction') {
+            $r['status'] = 'Returned for Correction';
+        } elseif (isset($map[$normalized])) {
+            $r['status'] = $map[$normalized];
+        }
  
         if (empty($r['date_submitted']) && !empty($r['submitted_at'])) {
             $r['date_submitted'] = substr((string)$r['submitted_at'], 0, 10);
         }
  
         $r['history']      = json_decode((string)($r['history_json'] ?? '[]'), true) ?: [];
+        if ($typeRaw === 'permit' && trim((string)($r['submitted_by'] ?? '')) === '') {
+            $r['submitted_by'] = $r['created_by_name'];
+            foreach ($r['history'] as $entry) {
+                if (!is_array($entry)) continue;
+                if (($entry['event'] ?? null) === 'submitted' && is_string($entry['by'] ?? null) && trim($entry['by']) !== '') {
+                    $r['submitted_by'] = trim($entry['by']);
+                    break;
+                }
+            }
+        }
         $r['edit_request_pending'] = isEditRequestPending($r['history']);
         if ($r['edit_request_pending']) {
             $r['status'] = 'Edit Requested';
@@ -300,6 +319,8 @@ function actionList(PDO $pdo): void
             if ($tuitionDoc) {
                 $tuitionPayload = json_decode((string)($tuitionDoc['payload_json'] ?? ''), true);
                 $tuitionForm = is_array($tuitionPayload['form'] ?? null) ? $tuitionPayload['form'] : [];
+                $r['tuition_mode'] = $tuitionDoc['mode'] ?? $tuitionPayload['mode'] ?? null;
+                $r['tuition_increase_pct'] = dsTuitionIncreasePct($tuitionForm, $tuitionDoc);
                 $r['baseline_review_required'] = !empty($tuitionForm['baseline_review_required']);
                 $r['baseline_current_sy'] = $tuitionForm['baseline_current_sy'] ?? $tuitionForm['current_sy'] ?? null;
                 $levelFlags = [
@@ -313,11 +334,27 @@ function actionList(PDO $pdo): void
                 }
             }
         }
+        if (str_starts_with((string)($r['file_path'] ?? ''), 'api/uploads/school_submissions/')) {
+            $r['file_path'] = 'api/documents-submitted.php?action=submission_file&id=' . (int)$r['id'];
+        }
         unset($r['cal_payload_json'], $r['history_json']);
     }
     unset($r);
  
     respond(true, 'OK', ['records' => $records]);
+}
+
+function actionSubmissionFile(PDO $pdo): void
+{
+    $stmt = $pdo->prepare('SELECT file_name, file_path FROM school_submissions WHERE id = ?');
+    $stmt->execute([(int)($_GET['id'] ?? 0)]);
+    $record = $stmt->fetch(PDO::FETCH_ASSOC);
+    $path = $record ? resolveSchoolSubmissionFile((string)$record['file_path']) : null;
+    if ($path === null) {
+        respond(false, 'File not found.', null, 404);
+        return;
+    }
+    streamSchoolSubmissionFile($path, (string)($record['file_name'] ?: basename($path)), false);
 }
 
 function isEditRequestPending(array $history): bool
@@ -446,7 +483,7 @@ function actionPreviewTuition(PDO $pdo, int $id): void
 {
     $subStmt = $pdo->prepare(
         "SELECT ss.id, ss.title, ss.school_year, ss.date_submitted, ss.submitted_by,
-                ss.user_id, ss.school_id, ss.private_school_id, ss.calendar_document_id
+                ss.user_id, ss.school_id, ss.private_school_id, ss.calendar_document_id, ss.file_path
          FROM school_submissions ss
          WHERE ss.id = :id AND ss.type IN ('tuition', 'no_tuition')
          LIMIT 1"
@@ -481,7 +518,7 @@ function actionPreviewTuition(PDO $pdo, int $id): void
             'gov_recog'         => $form['gov_recog']         ?? '',
             'current_sy'        => $form['current_sy']        ?? $tuitionDoc['current_sy']  ?? '',
             'proposed_sy'       => $form['proposed_sy']       ?? $tuitionDoc['proposed_sy'] ?? ($sub['school_year'] ?? ''),
-            'increase_pct'      => $form['increase_pct']      ?? $tuitionDoc['increase_pct'] ?? 0,
+            'increase_pct'      => dsTuitionIncreasePct($form, $tuitionDoc) ?? 0,
             'principal'         => $form['principal']         ?? '',
             'principal_contact' => $form['principal_contact'] ?? '',
             'reviewed_by'       => $form['reviewed_by']       ?? '',
@@ -751,6 +788,7 @@ function actionDownloadTuition(PDO $pdo, int $id, string $format, bool $preview)
             ss.id,
             ss.calendar_document_id,
             ss.user_id,
+            ss.file_path,
             ss.school_id,
             ss.private_school_id,
             ss.title,
@@ -812,7 +850,11 @@ function actionDownloadTuition(PDO $pdo, int $id, string $format, bool $preview)
         $payload['has_shs']    = (bool)($tuitionDoc['has_shs']    ?? false);
 
         $form = is_array($payload['form'] ?? null) ? $payload['form'] : [];
-        $increasePct = (float)($form['increase_pct'] ?? $tuitionDoc['increase_pct'] ?? 0);
+        $form['increase_pct'] = dsTuitionIncreasePct($form, $tuitionDoc);
+        $form['current_sy'] ??= $tuitionDoc['current_sy'] ?? '';
+        $form['proposed_sy'] ??= $tuitionDoc['proposed_sy'] ?? $sub['school_year'] ?? '';
+        $payload['form'] = $form;
+        $increasePct = $form['increase_pct'] ?? 0.0;
         $levels = [];
         foreach (['kinder' => 'has_kinder', 'elem' => 'has_elem', 'jhs' => 'has_jhs', 'shs' => 'has_shs'] as $levelKey => $flagKey) {
             if (!empty($payload[$flagKey])) {
@@ -1032,13 +1074,13 @@ function dsPrepareSchoolLogoForTcpdf(string $raw, ?string &$tmpFileOut = null): 
 
 function normalizeSubmissionWorkflowStatus(string $status): string
 {
-    $key = strtolower(str_replace('_', ' ', trim($status)));
+    $key = strtolower(str_replace(['_', '-'], ' ', trim($status)));
     return match ($key) {
         'pending', 'pending review', 'submitted', 'review pending' => 'Pending Review',
         'review', 'endorsed', 'for endorsement' => 'For Endorsement',
         'approved' => 'Approved',
         'released', 'released to school' => 'Released to School',
-        'returned', 'rejected', 'returned for correction' => 'Returned for Correction',
+        'returned', 'rejected', 'returned for correction', 'returned for revision' => 'Returned for Correction',
         'draft', 'draft (for edit)' => 'draft',
         default => trim($status),
     };
@@ -1050,7 +1092,6 @@ function nextSubmissionWorkflowStatuses(string $status): array
         'Pending Review' => ['For Endorsement', 'Returned for Correction'],
         'For Endorsement' => ['Approved', 'Returned for Correction'],
         'Approved' => ['Released to School', 'Returned for Correction'],
-        'Returned for Correction' => ['Pending Review', 'draft'],
         'draft' => ['Pending Review'],
         default => [],
     };
@@ -1061,6 +1102,10 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
     $id = (int)($body['id'] ?? 0);
     if (!$id) {
         respond(false, 'Record ID required');
+    }
+
+    if (is_string($body['status'] ?? null) && trim($body['status']) === 'For Endorsement') {
+        actionForwardSubmission($pdo, $id, $body, $authUser);
     }
 
     $sel = $pdo->prepare("SELECT * FROM school_submissions WHERE id = ?");
@@ -1077,7 +1122,6 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
     }
 
     $newStatus = clean($body['status'] ?? $rec['status']);
-    $newRemarks = clean($body['remarks'] ?? ($rec['remarks'] ?? ''));
 
     $validStatuses = [
         'Pending Review',
@@ -1094,6 +1138,13 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
     $currentWorkflowStatus = normalizeSubmissionWorkflowStatus((string)$rec['status']);
     $newWorkflowStatus = normalizeSubmissionWorkflowStatus($newStatus);
     $statusChanged = $newWorkflowStatus !== $currentWorkflowStatus;
+    if (isset($body['expected_status']) && (!is_string($body['expected_status'])
+        || normalizeSubmissionWorkflowStatus($body['expected_status']) !== $currentWorkflowStatus)) {
+        respond(false, 'The submission status changed. Review the available actions.', null, 409);
+    }
+    if ($statusChanged && $currentWorkflowStatus === 'Returned for Correction') {
+        respond(false, 'The school must resubmit this document after making corrections.', null, 409);
+    }
     if ($statusChanged && !in_array($newWorkflowStatus, nextSubmissionWorkflowStatuses($currentWorkflowStatus), true)) {
         respond(false, sprintf(
             'This status change skips a workflow step. The next allowed status after "%s" is: %s.',
@@ -1102,6 +1153,12 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
         ), null, 409);
     }
     $newStatus = $newWorkflowStatus;
+
+    if ($statusChanged && $newStatus === 'Returned for Correction'
+        && (!is_string($body['remarks'] ?? null) || !preg_match('/[^\p{Z}\s\x{FEFF}]/u', $body['remarks']))) {
+        respond(false, 'Enter a reason for returning this submission.', null, 422);
+    }
+    $newRemarks = clean($body['remarks'] ?? ($rec['remarks'] ?? ''));
 
     if ($statusChanged && $newStatus === 'Approved'
         && in_array(strtolower(trim((string)($rec['type'] ?? ''))), ['tuition', 'no_tuition'], true)) {
@@ -1113,12 +1170,22 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
         }
     }
 
+    if (!dsWriteSubmissionStatus($pdo, $rec, $newStatus, $newRemarks, $authUser)) {
+        respond(false, 'The submission changed while it was being updated. Review the available actions.', null, 409);
+    }
+    dsAfterSubmissionUpdate($pdo, $rec, $newStatus, $newRemarks, $authUser);
+    respond(true, 'Submission updated');
+}
+
+function dsWriteSubmissionStatus(PDO $pdo, array $rec, string $newStatus, string $newRemarks, array $authUser, ?int $indorsementNumber = null): bool
+{
+    $statusChanged = $newStatus !== normalizeSubmissionWorkflowStatus((string)$rec['status']);
     $now = date('Y-m-d H:i:s');
 
     $userName = trim((string)($authUser['full_name'] ?? $authUser['email'] ?? 'Admin'));
     $userId = (int)($authUser['id'] ?? 0);
 
-    $history = json_decode((string)($rec['history_json'] ?? '[]'), true) ?: [];
+    $history = dsSubmissionHistory($rec);
 
     if ($statusChanged || $newRemarks !== (string)($rec['remarks'] ?? '')) {
         $history[] = [
@@ -1128,6 +1195,7 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
             'created_at' => $now,
             'note'       => $newRemarks,
         ];
+        if ($indorsementNumber !== null) $history[array_key_last($history)]['indorsement_number'] = $indorsementNumber;
     }
 
     $actionedStatuses = ['Approved', 'Returned for Correction', 'For Endorsement', 'Released to School'];
@@ -1141,24 +1209,36 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
         "UPDATE school_submissions SET
             status = :status,
             remarks = :remarks,
+            indorsement_count = COALESCE(:indorsement_number, indorsement_count),
             date_actioned = :date_actioned,
             history_json = :history_json,
             reviewed_by = :reviewed_by,
             reviewed_at = CASE WHEN :chk_status != :old_status THEN NOW() ELSE reviewed_at END,
             updated_at = NOW()
-         WHERE id = :id"
+         WHERE id = :id AND status = :previous_status AND COALESCE(history_json, '') = :previous_history"
     );
 
     $stmt->execute([
         ':status' => $newStatus,
+        ':indorsement_number' => $indorsementNumber,
         ':remarks' => $newRemarks,
         ':date_actioned' => $dateActioned,
         ':history_json' => json_encode($history, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ':reviewed_by' => $userId ?: (int)($rec['reviewed_by'] ?? 0),
         ':chk_status' => $newStatus,
         ':old_status' => (string)$rec['status'],
-        ':id' => $id,
+        ':id' => (int)$rec['id'],
+        ':previous_status' => (string)$rec['status'],
+        ':previous_history' => (string)($rec['history_json'] ?? ''),
     ]);
+    return $stmt->rowCount() > 0 || (!$statusChanged && $newRemarks === (string)($rec['remarks'] ?? ''));
+}
+
+function dsAfterSubmissionUpdate(PDO $pdo, array $rec, string $newStatus, string $newRemarks, array $authUser): void
+{
+    $id = (int)$rec['id'];
+    $userId = (int)($authUser['id'] ?? 0);
+    $statusChanged = $newStatus !== normalizeSubmissionWorkflowStatus((string)$rec['status']);
     
     // ── Audit log ─────────────────────────────────────────────────────────
     auditLog([
@@ -1280,7 +1360,6 @@ function actionUpdate(PDO $pdo, array $body, array $authUser): void
         }
     }
 
-    respond(true, 'Submission updated');
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1597,16 +1676,12 @@ function dsTuitionLevelLabels(): array
  */
 // ────────────────────────────────────────────────────────────
 // dsResolveTuitionDocForSubmission
-// Shared lookup for the two supporting-upload actions below. Pulls only
-// the columns dsFindTuitionDocument() needs (user_id/school_id/
-// private_school_id/school_year/type), then hands off to the same
-// resolver actionDownloadTuition() already uses, so "which tuition
-// document does this submission belong to" stays defined in one place.
+// The supporting-upload actions use the same document lookup as the preview.
 // ────────────────────────────────────────────────────────────
 function dsResolveTuitionDocForSubmission(PDO $pdo, int $id): array
 {
     $stmt = $pdo->prepare(
-        "SELECT id, user_id, school_id, private_school_id, title, school_year, type
+        "SELECT id, user_id, school_id, private_school_id, title, school_year, type, file_path
            FROM school_submissions
           WHERE id = :id AND type IN ('tuition', 'no_tuition')
           LIMIT 1"
@@ -1934,6 +2009,16 @@ function actionDownloadSupportingUpload(PDO $pdo): void
     respond(false, 'Supporting uploads not available for this submission type.', null, 404);
 }
 
+function dsTuitionIncreasePct(array $form, array $tuitionDoc): ?float
+{
+    foreach ([$form['increase_pct'] ?? null, $tuitionDoc['increase_pct'] ?? null] as $value) {
+        if (is_numeric($value) && is_finite((float)$value)) {
+            return (float)$value;
+        }
+    }
+    return null;
+}
+
 function dsFindTuitionDocument(PDO $pdo, array $submission): ?array
 {
     $userId           = (int)($submission['user_id'] ?? 0);
@@ -1961,6 +2046,19 @@ function dsFindTuitionDocument(PDO $pdo, array $submission): ?array
     if ($userId > 0 && !isset($params[':uid'])) {
         $where[] = 'user_id = :uid';
         $params[':uid'] = $userId;
+    }
+
+    if (preg_match('/^school_tuition_documents:(\d+)$/', (string)($submission['file_path'] ?? ''), $matches)) {
+        $where[] = 'id = :document_id';
+        $params[':document_id'] = (int)$matches[1];
+        try {
+            $stmt = $pdo->prepare('SELECT * FROM school_tuition_documents WHERE ' . implode(' AND ', $where) . ' LIMIT 1');
+            $stmt->execute($params);
+            return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        } catch (\Throwable $e) {
+            error_log('dsFindTuitionDocument linked document failed: ' . $e->getMessage());
+            return null;
+        }
     }
 
     if ($schoolYear !== '') {

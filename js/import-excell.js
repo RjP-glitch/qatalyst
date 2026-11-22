@@ -50,13 +50,15 @@ function navigate(sectionName) {
 }
 
 function toggleMobileSidebar() {
-    document.querySelector('.sidebar')?.classList.toggle('mobile-open');
-    document.getElementById('sidebarBackdrop')?.classList.toggle('open');
+    const isOpen = document.querySelector('.sidebar')?.classList.toggle('mobile-open');
+    document.getElementById('sidebarBackdrop')?.classList.toggle('open', isOpen);
+    document.getElementById('mobileMenuBtn')?.setAttribute('aria-expanded', String(isOpen));
 }
 
 function closeMobileSidebar() {
     document.querySelector('.sidebar')?.classList.remove('mobile-open');
     document.getElementById('sidebarBackdrop')?.classList.remove('open');
+    document.getElementById('mobileMenuBtn')?.setAttribute('aria-expanded', 'false');
 }
 
 let expandedMenus = {};
@@ -513,6 +515,8 @@ function autoPopulateRespondentFields(sheetCols) {
 // STATE
 // ═══════════════════════════════════════════════════════════════════════════════
 let sheetsData = {};
+let workbookSheets = new Map();
+let sheetLabels = new Map();
 let currentSheet = '';
 let selIdx = null;
 let customTags = [];
@@ -535,36 +539,31 @@ let replaceProgramId = null;
 // SECTION TAB NAVIGATION
 // ═══════════════════════════════════════════════════════════════════════════════
 function setSection(el) {
-    document.querySelectorAll('.tab-btn').forEach(n => n.classList.remove('active'));
-    el.classList.add('active');
+    document.querySelectorAll('.section-tabs .tab-btn').forEach(button => {
+        button.classList.toggle('active', button === el);
+        button.setAttribute('aria-pressed', String(button === el));
+    });
     document.querySelectorAll('.content-area > .section').forEach(s => s.classList.remove('active'));
     const sec = document.getElementById('sec-' + el.dataset.sec);
     if (sec) sec.classList.add('active');
 }
 
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// HEADER DROPDOWN
-// ═══════════════════════════════════════════════════════════════════════════════
-function toggleHeaderDropdown(e) {
-    e.stopPropagation();
-    const menu = document.getElementById('headerDropdownMenu');
-    menu.classList.toggle('open');
-}
-document.addEventListener('click', function() {
-    const menu = document.getElementById('headerDropdownMenu');
-    if (menu) menu.classList.remove('open');
-});
-
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // SETTINGS ACCORDION
 // ═══════════════════════════════════════════════════════════════════════════════
 function toggleAccordion(btn) {
-    const isOpen = btn.classList.contains('open');
-    btn.classList.toggle('open');
+    const isOpen = btn.classList.toggle('open');
+    btn.setAttribute('aria-expanded', String(isOpen));
     const body = btn.nextElementSibling;
-    body.classList.toggle('open');
+    body.classList.toggle('open', isOpen);
+    body.inert = !isOpen;
+}
+
+function showSavedConfigurations() {
+    setSection(document.querySelector('.section-tabs [data-sec="settings"]'));
+    const disclosure = document.getElementById('savedConfigsDisclosure');
+    if (!disclosure.classList.contains('open')) toggleAccordion(disclosure);
+    disclosure.focus();
 }
 
 
@@ -623,12 +622,12 @@ function init() {
 }
 
 function showUploadZone() {
-    document.getElementById('uploadZone').style.display = 'flex';
+    document.getElementById('uploadZone').style.display = '';
     document.getElementById('mapperContent').style.display = 'none';
-    document.getElementById('fileBadge').style.display = 'none';
+    document.getElementById('mapperFileActions').hidden = true;
     const pb = document.getElementById('proceedBar');
     if (pb) pb.style.display = 'none';
-    document.getElementById('heroSub').innerHTML = 'Import an Excel file (.xlsx, .xls) or CSV to get started.';
+    document.getElementById('heroSub').textContent = '';
 }
 
 function showMapperContent() {
@@ -648,11 +647,13 @@ function renderSheetTabs() {
     </div>`;
     }).join('');
     const sheets = Object.keys(sheetsData);
+    const diffNote = document.getElementById('sheetDiffNote');
+    diffNote.textContent = '';
     if (sheets.length >= 2) {
         const d1 = sheetsData[sheets[0]].length;
         const d2 = sheetsData[sheets[1]].length;
         if (d1 !== d2) {
-            document.getElementById('sheetDiffNote').innerHTML = `<span class="diff-badge">⚠ Column count differs: ${sheets[0]}=${d1}, ${sheets[1]}=${d2}</span>`;
+            diffNote.innerHTML = `<span class="diff-badge">⚠ Column count differs: ${sheets[0]}=${d1}, ${sheets[1]}=${d2}</span>`;
         }
     }
 }
@@ -782,7 +783,7 @@ async function applyInlineConfig(id) {
             pendingConfig = cfg.sheets;
             applyRespondentInfoFields(cfg.respondent_info_cols);
             document.getElementById('heroSub').innerHTML =
-                `Config <strong style="color:#93C5FD">${escapeHtml(data.config.name)}</strong> staged — <strong>import your Excel file</strong> and columns will be auto-mapped.`;
+                `Config <strong>${escapeHtml(data.config.name)}</strong> staged — <strong>import your Excel file</strong> and columns will be auto-mapped.`;
             showToast('✓ Config staged — import your file now', 'info');
             return;
         }
@@ -805,7 +806,7 @@ async function applyInlineConfig(id) {
         renderInlineConfigGrid(allInlineConfigs);
 
         document.getElementById('heroSub').innerHTML =
-            `Config <strong style="color:#93C5FD">${escapeHtml(data.config.name)}</strong> applied to current file.`;
+            `Config <strong>${escapeHtml(data.config.name)}</strong> applied to current file.`;
 
         closeEP();
         renderCatLegend();
@@ -1560,6 +1561,35 @@ async function proceedToCompute() {
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // FILE UPLOAD (SheetJS — parse locally for column mapping)
+function getWorkbookSheetLabels(skipList) {
+    const { searchParams } = new URL(window.location.href);
+    const startDay = Number(searchParams.get('day_label')?.match(/\d+/)?.[0]) || 1;
+    const includedNames = [...workbookSheets.keys()].filter(name =>
+        !skipList.includes(name.trim().toLowerCase())
+    );
+    return new Map(includedNames.map((name, index) => [name, 'Day ' + (startDay + index)]));
+}
+
+function applyWorkbookSheetLabels(labels) {
+    const previousName = [...sheetLabels].find(([, label]) => label === currentSheet)?.[0];
+    speakerNames = Object.fromEntries([...labels]
+        .filter(([name]) => speakerNames[sheetLabels.get(name)])
+        .map(([name, label]) => [label, speakerNames[sheetLabels.get(name)]]));
+    sheetLabels = labels;
+    sheetsData = Object.fromEntries([...labels].map(([name, label]) => [label, workbookSheets.get(name).columns]));
+    SAMPLE_ROWS_DYNAMIC = Object.fromEntries([...labels].map(([name, label]) => [label, workbookSheets.get(name).sampleRows]));
+    currentSheet = labels.get(previousName) || labels.values().next().value || '';
+    selIdx = null;
+    activeFilter = null;
+}
+
+function clearComputedResults() {
+    resultsData = null;
+    lastConsolidated = null;
+    document.getElementById('resultsSection').classList.add('hidden');
+    document.getElementById('consolidatedSection').classList.add('hidden');
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 async function handleFileUpload(e) {
     const f = e.target.files[0];
@@ -1567,10 +1597,7 @@ async function handleFileUpload(e) {
     let autoMatchedConfigMessage = '';
     let configsForMatching = Array.isArray(allInlineConfigs) ? allInlineConfigs : [];
 
-    selectedFile = f;
     const fileName = f.name.replace(/\.[^.]+$/, '');
-    document.getElementById('fileNameLabel').textContent = fileName;
-    document.getElementById('fileBadge').style.display = 'flex';
     showToast(`⏳ Reading ${f.name}…`, 'info');
 
     if (configsForMatching.length) {
@@ -1601,8 +1628,7 @@ async function handleFileUpload(e) {
         try {
             const data = new Uint8Array(ev.target.result);
             const workbook = XLSX.read(data, { type: 'array' });
-            const newSheetsData = {};
-            const newSampleRows = {};
+            const parsedSheets = new Map();
             workbook.SheetNames.forEach(sheetName => {
                 const ws = workbook.Sheets[sheetName];
                 const jsonRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
@@ -1704,54 +1730,37 @@ async function handleFileUpload(e) {
                     }
                 });
                 
-                newSheetsData[sheetName] = columns;
-                newSampleRows[sheetName] = dataRows.slice(0, 3).map(row => headerRow.map((_, i) => {
+                const sampleRows = dataRows.slice(0, 3).map(row => headerRow.map((_, i) => {
                     const val = row[i];
                     return val !== undefined && val !== null ? String(val) : '—';
                 }));
+                parsedSheets.set(sheetName, { columns, sampleRows });
             });
 
-            if (Object.keys(newSheetsData).length === 0) {
+            if (!parsedSheets.size) {
                 showToast('No valid sheets found in the file', 'err');
                 return;
             }
 
-            // ── Day-label normalisation ───────────────────────────────────────
-            // Determine whether this is a linked-program import (day_label in URL)
-            // or a standalone import.
-            //
-            // • Standalone  → always rename sheets to "Day 1", "Day 2", …
-            //   regardless of the tab name in the Excel file.
-            // • Linked (container) with a single day_label in the URL → rename
-            //   all sheets starting from that label (Day 2 → Day 2, Day 3, …)
-            //   so the saved day labels match the container's import order.
-            //
-            // This removes the requirement for the user to rename tabs before importing.
-            const urlParamsForDay = new URLSearchParams(window.location.search);
-            const linkedDayLabelRaw = decodeURIComponent(urlParamsForDay.get('day_label') || '');
-            const sheetNamesOriginal = Object.keys(newSheetsData);
+            workbookSheets = parsedSheets;
+            sheetLabels = new Map();
+            currentSheet = '';
+            selectedFile = f;
+            document.getElementById('fileNameLabel').textContent = fileName;
+            document.getElementById('mapperFileActions').hidden = false;
+            clearComputedResults();
+            applyWorkbookSheetLabels(getWorkbookSheetLabels(dbSettings?.skip_sheets ?? DEFAULT_SKIP_SHEETS));
+            renderSkipSheets();
 
-            // Determine starting day number from URL param, e.g. "Day 2" → 2
-            let startDayNum = 1;
-            if (linkedDayLabelRaw) {
-                const m = linkedDayLabelRaw.match(/(\d+)/);
-                if (m) startDayNum = parseInt(m[1], 10) || 1;
+            if (!sheetLabels.size) {
+                showUploadZone();
+                updateComputeBtn();
+                showToast('Every worksheet with data is on the Skip Sheets list.', 'err');
+                return;
             }
-
-            // Build normalised sheetData with "Day N" keys
-            const normalisedSheetsData = {};
-            const normalisedSampleRows = {};
-            sheetNamesOriginal.forEach((originalName, idx) => {
-                const dayLabel = 'Day ' + (startDayNum + idx);
-                normalisedSheetsData[dayLabel] = newSheetsData[originalName];
-                normalisedSampleRows[dayLabel] = newSampleRows[originalName];
-            });
-
-            sheetsData = normalisedSheetsData;
-            SAMPLE_ROWS_DYNAMIC = normalisedSampleRows;
-            currentSheet = Object.keys(sheetsData)[0];
-            selIdx = null;
-            activeFilter = null;
+            const newSheetsData = Object.fromEntries(
+                [...sheetLabels.keys()].map(name => [name, workbookSheets.get(name).columns])
+            );
 
             // If no file-name match was found, try best structural match
             if (!pendingConfig && configsForMatching.length) {
@@ -1810,7 +1819,7 @@ async function handleFileUpload(e) {
             }
             
             // Auto-compute flow
-            document.getElementById('heroSub').innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Processing <strong style="color:#93C5FD">${fileName}</strong>…`;
+            document.getElementById('heroSub').innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Processing <strong>${escapeHtml(fileName)}</strong>…`;
             closeEP();
             document.getElementById('uploadZone').style.display = 'none';
             document.getElementById('mapperContent').style.display = 'none';
@@ -1974,13 +1983,13 @@ function updateComputeBtn() {
     }
 }
 
-function buildColumnConfig(sheetsData) {
+function buildColumnConfig() {
     const config = {
         categories: {},
         speaker_slots: {},
         feedback_columns: [],   // flat ordered array of 1-based col indices
         respondent_info_cols: { fullname: null, email: null, sex: null, participant_type: null, designation: null, school: null },
-        per_sheet: {}
+        per_sheet: Object.create(null)
     };
 
     const infoFieldMap = {
@@ -1992,7 +2001,8 @@ function buildColumnConfig(sheetsData) {
         'ri_school': 'school'
     };
 
-    Object.entries(sheetsData).forEach(([sheetName, columns]) => {
+    sheetLabels.forEach((dayLabel, sheetName) => {
+        const columns = sheetsData[dayLabel];
         const sheetCategories = {};
         const sheetSpeakerSlots = {};
         const speakerCols = [];
@@ -2056,11 +2066,23 @@ function buildColumnConfig(sheetsData) {
             activeSpeakers: Object.keys(sheetSpeakerSlots).map(Number),
             categories: sheetCategories,
             speaker_slots: sheetSpeakerSlots,
-            feedback: sheetFbColNums,   // flat ordered array of 1-based col indices
+            feedback: sheetFbColNums,
+            excluded_columns: columns.filter(c => c.type !== 'score' || c.category === 'Feedbacks').map(c => c.index)
         };
     });
 
     return config;
+}
+
+function buildComputeRequest() {
+    const activeSheet = [...sheetLabels].find(([, label]) => label === currentSheet)[0];
+    const form = new FormData();
+    form.append('rules', JSON.stringify(findReplaceRules));
+    form.append('speaker_names', JSON.stringify(speakerNames));
+    form.append('column_config', JSON.stringify(buildColumnConfig()));
+    form.append('sheet_labels', JSON.stringify(Object.fromEntries(sheetLabels)));
+    form.append('active_sheet', activeSheet);
+    return form;
 }
 
 async function doCompute() {
@@ -2071,45 +2093,17 @@ async function doCompute() {
     computeBtn.textContent = '⏳ Computing…';
     hideError();
 
-    const cols = sheetsData[currentSheet];
-    const excludedColumns = [];
-    cols.forEach(c => { if (c.type !== 'score' || c.category === 'Feedbacks') excludedColumns.push(c.index); });
-
-    const columnConfig = buildColumnConfig(sheetsData);
-
-    const fd = new FormData();
-    fd.append('rules', JSON.stringify(findReplaceRules));
-    fd.append('excluded_columns', JSON.stringify(excludedColumns));
-    fd.append('speaker_names', JSON.stringify(speakerNames));
-    fd.append('column_config', JSON.stringify(columnConfig));
-    // Send normalised sheet labels (e.g. ["Day 2"]) so process.php can use
-    // them instead of raw Excel tab names when labelling consolidated days.
-    fd.append('sheet_names', JSON.stringify(Object.keys(sheetsData)));
+    const file = selectedFile;
+    const labels = sheetLabels;
+    const fd = buildComputeRequest();
 
     try {
-        fd.append('excel_file', await buildComputeUpload(selectedFile), 'evaluation.xlsx');
+        fd.append('excel_file', await buildComputeUpload(file), 'evaluation.xlsx');
         const res = await fetch(CONFIG.API_URL + '/process.php', { method: 'POST', body: fd });
         const json = await readComputeResponse(res);
+        if (file !== selectedFile || labels !== sheetLabels) return;
         if (!json.success) { showError(json.message || 'An error occurred.'); return; }
         resultsData = json.data;
-        // FIX: Remap consolidated day labels from raw sheet names to normalised Day N keys
-        const normKeys = Object.keys(sheetsData);
-        if (resultsData.consolidated && Array.isArray(resultsData.consolidated.days)) {
-            resultsData.consolidated.days.forEach((d, i) => { if (normKeys[i]) d.day = normKeys[i]; });
-        }
-        // FIX (Bug 1): Only assign a fallback day when the respondent's .day is
-        // missing or does not match any of the normalised sheet labels.
-        // The old code unconditionally stamped normKeys[0] ("Day 1") on every
-        // respondent, clobbering correct "Day 2", "Day 3" … labels that
-        // process.php had already assigned via the sheet_names map.
-        if (Array.isArray(resultsData.respondents)) {
-            const normKeySet = new Set(normKeys);
-            resultsData.respondents.forEach(r => {
-                if (!r.day || !normKeySet.has(r.day)) {
-                    r.day = normKeys[0]; // fallback only — day is missing or unrecognised
-                }
-            });
-        }
         lastConsolidated = resultsData.consolidated;
         renderComputeResults(resultsData);
         renderConsolidated(resultsData.consolidated);
@@ -2129,23 +2123,15 @@ async function doComputeAutoMode(fileName, sheetInfo) {
         return;
     }
 
-    const cols = sheetsData[currentSheet];
-    const excludedColumns = [];
-    cols.forEach(c => { if (c.type !== 'score' || c.category === 'Feedbacks') excludedColumns.push(c.index); });
-
-    const columnConfig = buildColumnConfig(sheetsData);
-
-    const fd = new FormData();
-    fd.append('rules', JSON.stringify(findReplaceRules));
-    fd.append('excluded_columns', JSON.stringify(excludedColumns));
-    fd.append('speaker_names', JSON.stringify(speakerNames));
-    fd.append('column_config', JSON.stringify(columnConfig));
-    fd.append('sheet_names', JSON.stringify(Object.keys(sheetsData)));
+    const file = selectedFile;
+    const labels = sheetLabels;
+    const fd = buildComputeRequest();
 
     try {
-        fd.append('excel_file', await buildComputeUpload(selectedFile), 'evaluation.xlsx');
+        fd.append('excel_file', await buildComputeUpload(file), 'evaluation.xlsx');
         const res = await fetch(CONFIG.API_URL + '/process.php', { method: 'POST', body: fd });
         const json = await readComputeResponse(res);
+        if (file !== selectedFile || labels !== sheetLabels) return;
         
         if (!json.success) {
             showMapperWithError(json.message || 'Computation failed. Please review column mappings.');
@@ -2154,40 +2140,12 @@ async function doComputeAutoMode(fileName, sheetInfo) {
         
         resultsData = json.data;
 
-        // FIX: process.php labels consolidated days using the raw Excel sheet tab names
-        // (e.g. "Sheet1", "Sheet2") which don't match the normalised "Day N" keys we
-        // built during file upload. Remap them now so every downstream consumer
-        // (renderConsolidated, submitSave, speaker forms, respondent .day field) all
-        // see the correct "Day 1", "Day 2", … labels.
-        const normalisedSheetKeys = Object.keys(sheetsData); // e.g. ["Day 2"]
-        if (resultsData.consolidated && Array.isArray(resultsData.consolidated.days)) {
-            resultsData.consolidated.days.forEach((day, idx) => {
-                const correctLabel = normalisedSheetKeys[idx];
-                if (correctLabel) day.day = correctLabel;
-            });
-        }
-        if (Array.isArray(resultsData.respondents)) {
-            resultsData.respondents.forEach((r, idx) => {
-                // Each respondent already has a .day from process.php (wrong sheet name).
-                // Map it to the correct normalised label by matching the day index.
-                if (resultsData.consolidated && Array.isArray(resultsData.consolidated.days)) {
-                    const dayIdx = resultsData.consolidated.days.findIndex(d => d.day === (r.day || ''));
-                    if (dayIdx >= 0 && normalisedSheetKeys[dayIdx]) {
-                        r.day = normalisedSheetKeys[dayIdx];
-                    } else if (normalisedSheetKeys[0]) {
-                        // Single-sheet import: assign to the one normalised key
-                        r.day = normalisedSheetKeys[0];
-                    }
-                }
-            });
-        }
-
         lastConsolidated = resultsData.consolidated;
 
         const computeTab = document.getElementById('tabCompute');
         if (computeTab) setSection(computeTab);
         
-        document.getElementById('heroSub').innerHTML = `<strong style="color:#4ADE80">✓</strong> Results computed from <strong style="color:#93C5FD">${fileName} (${sheetInfo})</strong>`;
+        document.getElementById('heroSub').innerHTML = `Results computed from <strong>${escapeHtml(fileName)} (${escapeHtml(sheetInfo)})</strong>`;
         
         renderComputeResults(resultsData);
         renderConsolidated(resultsData.consolidated);
@@ -2300,7 +2258,7 @@ function renderComputeResults(d) {
         <div class="summary-card green"><div class="card-value">${d.overallAverage}</div><div class="card-label">Overall Average</div></div>
         <div class="summary-card orange"><div class="card-value">${d.highest}</div><div class="card-label">Highest Average</div></div>
         <div class="summary-card red"><div class="card-value">${d.lowest}</div><div class="card-label">Lowest Average</div></div>
-        <div class="summary-card" style="background:linear-gradient(135deg,#6c5ce7,#a29bfe)"><div class="card-value">1–${d.detectedScale}</div><div class="card-label">Detected Scale</div></div>
+        <div class="summary-card" style="background:linear-gradient(135deg,#6c5ce7,#a29bfe)"><div class="card-value">${d.detectedScale}</div><div class="card-label">Maximum Score</div></div>
         ${d.replacementCount > 0 ? `<div class="summary-card" style="background:linear-gradient(135deg,#36d1dc,#5b86e5)"><div class="card-value">${d.replacementCount}</div><div class="card-label">Cells Replaced</div></div>` : ''}`;
 
     let head = '<tr><th>#</th>';
@@ -2314,7 +2272,7 @@ function renderComputeResults(d) {
             <span class="sticky-stat"><span>⌀</span>${d.overallAverage} avg</span>
             <span class="sticky-stat" style="color:#4ade80"><span>↑</span>${d.highest} high</span>
             <span class="sticky-stat" style="color:#f87171"><span>↓</span>${d.lowest} low</span>
-            <span class="sticky-stat" style="color:#a78bfa"><span>📏</span>1–${d.detectedScale} scale</span>
+            <span class="sticky-stat" style="color:#a78bfa"><span>📏</span>Max score ${d.detectedScale}</span>
             ${d.replacementCount > 0
                 ? `<span class="sticky-stat" style="color:#67e8f9"><span>🔄</span>${d.replacementCount} replaced</span>`
                 : ''}
@@ -2987,73 +2945,46 @@ function exportCSV() {
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// GLOBAL ACTIONS (reset, save settings, download JSON)
+// GLOBAL ACTIONS
 // ═══════════════════════════════════════════════════════════════════════════════
 function resetAll() {
     if (!confirm('Reset all data and return to upload screen?')) return;
     sheetsData = {};
+    workbookSheets.clear();
+    sheetLabels = new Map();
+    speakerNames = {};
     currentSheet = '';
     selIdx = null; customTags = []; activeFilter = null;
     selectedFile = null;
     SAMPLE_ROWS_DYNAMIC = null;
-    resultsData = null;
-    lastConsolidated = null;
+    clearComputedResults();
     excludedKeywords = ['privacy', 'email', 'name', 'time'];
-    scaleCandidates = [4, 5, 7];
-    skipSheets = ['summary', 'cover'];
+    skipSheets = [...(dbSettings?.skip_sheets ?? DEFAULT_SKIP_SHEETS)];
     closeEP();
     showUploadZone();
     renderExcludedKeywords();
-    renderScaleCandidates();
     renderSkipSheets();
     setStep(1);
     updateComputeBtn();
     showToast('↺ Reset — upload a new file to begin', 'info');
 }
 
-/**
- * Save only the non-column settings (skip sheets, scale, thresholds, respondent cols,
- * excluded keywords) without requiring a file to be uploaded first.
- * Safe to call from the Settings tab at any time.
- */
 async function saveSettingsOnly() {
     const btn = document.querySelector('#saveSettingsBar .btn-primary');
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…'; }
 
     try {
-        // Build a minimal payload from the current UI state only.
-        // If a file is loaded we include full column config; otherwise just the standalone settings.
-        const hasFile = Object.keys(sheetsData).length > 0;
-        let payload;
-        if (hasFile) {
-            payload = buildSettingsPayload();
-        } else {
-            // Collect standalone settings from UI
-            const thresholdInputs = document.querySelectorAll('#sec-settings .threshold-input');
-            const thresholds = Array.from(thresholdInputs).map((inp, i) => {
-                const labels = ['Outstanding','Very Satisfactory','Satisfactory','Fair','Needs Improvement'];
-                return { label: labels[i] || `Level ${i+1}`, pct: parseInt(inp.value) || 0 };
-            });
-            payload = {
-                skip_sheets: [...skipSheets],
-                excluded_keywords: [...excludedKeywords],
-                scale_candidates: [...scaleCandidates],
-                result_thresholds: thresholds,
-                respondent_info_cols: {
-                    fullname:         document.getElementById('ri_name')?.value  || null,
-                    email:            document.getElementById('ri_email')?.value || null,
-                    sex:              document.getElementById('ri_sex')?.value   || null,
-                    participant_type: document.getElementById('ri_type')?.value  || null,
-                    designation:      document.getElementById('ri_desig')?.value || null,
-                    school:           document.getElementById('ri_school')?.value|| null,
-                },
-            };
-            // Preserve existing categories/speaker config from dbSettings so we don't wipe them
-            if (dbSettings?.categories)     payload.categories     = dbSettings.categories;
-            if (dbSettings?.speaker_slots)  payload.speaker_slots  = dbSettings.speaker_slots;
-            if (dbSettings?.speaker_criteria) payload.speaker_criteria = dbSettings.speaker_criteria;
-            if (dbSettings?.category_styles)  payload.category_styles  = dbSettings.category_styles;
-        }
+        const nextSkipSheets = [...skipSheets];
+        const labels = getWorkbookSheetLabels(nextSkipSheets);
+        const mappedSheets = Object.fromEntries(
+            [...labels].map(([name, label]) => [label, workbookSheets.get(name).columns])
+        );
+        const currentName = [...sheetLabels].find(([, label]) => label === currentSheet)?.[0];
+        const mappedSheet = labels.get(currentName) || labels.values().next().value;
+        const payload = labels.size
+            ? buildSettingsPayload(mappedSheets, mappedSheet)
+            : { excluded_keywords: [...excludedKeywords], respondent_info_cols: readRespondentInfoColumns() };
+        payload.skip_sheets = nextSkipSheets;
 
         const res = await fetch(CONFIG.API_URL + '/settings_api.php', {
             method: 'POST',
@@ -3062,67 +2993,36 @@ async function saveSettingsOnly() {
             body: JSON.stringify(payload)
         });
         const data = await res.json();
-        if (data.success) {
-            showToast('✓ Settings saved to database', 'ok');
-            // Refresh local dbSettings so subsequent operations use the new values
-            dbSettings = { ...(dbSettings || {}), ...payload };
-        } else {
-            throw new Error(data.message || 'Unknown error');
+        if (!data.success) throw new Error(data.message || 'Unknown error');
+
+        dbSettings = { ...(dbSettings || {}), ...payload };
+        const updatedLabels = getWorkbookSheetLabels(nextSkipSheets);
+        if (updatedLabels.size !== sheetLabels.size || [...updatedLabels.keys()].some(name => !sheetLabels.has(name))) {
+            applyWorkbookSheetLabels(updatedLabels);
+            clearComputedResults();
+            closeEP();
+            renderSheetTabs();
+            if (currentSheet) {
+                showMapperContent();
+                document.getElementById('mapperFileActions').hidden = false;
+                document.getElementById('heroSub').textContent = 'Worksheet selection updated. Review the mappings and compute results.';
+                renderCatLegend();
+                renderAll();
+                updateWorkflowStep(2);
+            } else {
+                showUploadZone();
+                updateWorkflowStep(1);
+            }
+            updateComputeBtn();
         }
+        renderSkipSheets();
+        showToast('Settings saved to database', 'ok');
     } catch (err) {
         showToast('Error saving settings: ' + err.message, 'err');
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Settings'; }
     }
 }
-
-async function resetCategoryStyles() {
-    if (!confirm('Reset and regenerate saved category colors? This keeps your categories but refreshes their style mapping.')) {
-        return;
-    }
-
-    showToast('⏳ Resetting category colors…', 'info');
-
-    const previousStyles = dbSettings?.category_styles;
-    if (!dbSettings || typeof dbSettings !== 'object') dbSettings = {};
-    delete dbSettings.category_styles;
-
-    const ok = await saveSettingsToDB();
-    if (!ok) {
-        if (previousStyles) dbSettings.category_styles = previousStyles;
-        showToast('Failed to reset category colors', 'err');
-        return;
-    }
-
-    await loadSettingsFromDB();
-    if (Object.keys(sheetsData).length) {
-        renderCatLegend();
-        renderAll();
-    }
-    showToast('✓ Category colors reset and saved', 'ok');
-}
-
-function downloadJSON() {
-    const payload = {
-        exported_at: new Date().toISOString(),
-        file: document.getElementById('fileNameLabel').textContent || 'Sample-DM-057-S-2026',
-        sheets: Object.keys(sheetsData).reduce((acc, s) => {
-            acc[s] = sheetsData[s].map(c => ({ letter: c.letter, name: c.name, type: c.type, category: c.category }));
-            return acc;
-        }, {})
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'qatalyst-column-config.json';
-    a.click();
-    showToast('↓ JSON backup downloaded', 'ok');
-}
-
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// SETTINGS — DB Load/Save
-// ═══════════════════════════════════════════════════════════════════════════════
 
 async function loadSettingsFromDB() {
     try {
@@ -3147,12 +3047,11 @@ function applyDBSettingsToUI(s) {
         if (ri.school) document.getElementById('ri_school').value = ri.school;
     }
     if (s.excluded_keywords && Array.isArray(s.excluded_keywords)) { excludedKeywords = [...s.excluded_keywords]; renderExcludedKeywords(); }
-    if (s.scale_candidates && Array.isArray(s.scale_candidates)) { scaleCandidates = [...s.scale_candidates]; renderScaleCandidates(); }
-    if (s.result_thresholds && Array.isArray(s.result_thresholds)) {
-        const inputs = document.querySelectorAll('#sec-settings .threshold-input');
-        s.result_thresholds.forEach((t, i) => { if (inputs[i]) inputs[i].value = t.pct; });
-    }
-    if (s.skip_sheets && Array.isArray(s.skip_sheets)) { skipSheets = [...s.skip_sheets]; renderSkipSheets(); }
+    s.skip_sheets = Array.isArray(s.skip_sheets)
+        ? s.skip_sheets.filter(name => typeof name === 'string').map(name => name.trim().toLowerCase())
+        : [...DEFAULT_SKIP_SHEETS];
+    skipSheets = [...s.skip_sheets];
+    renderSkipSheets();
 
     if (Object.keys(sheetsData).length) {
         renderCatLegend();
@@ -3177,22 +3076,24 @@ async function saveSettingsToDB() {
     }
 }
 
-function buildCategoryStylesForSave() {
-    const saved = getPersistedCategoryStyles();
-    const styles = { ...saved };
-    getScoreCategories().forEach(c => {
-        if (!c || !c.name || !isValidCategoryStyle(c)) return;
-        styles[c.name] = {
-            color: c.color,
-            bg: c.bg,
-            border: c.border
-        };
-    });
-    return styles;
+function readRespondentInfoColumns() {
+    const fields = {
+        fullname: 'ri_name',
+        email: 'ri_email',
+        sex: 'ri_sex',
+        participant_type: 'ri_type',
+        designation: 'ri_desig',
+        school: 'ri_school'
+    };
+    return Object.fromEntries(Object.entries(fields).map(([key, id]) => {
+        const value = document.getElementById(id).value.trim();
+        const column = /^\d+$/.test(value) ? Number(value) : letterToCol(value);
+        return [key, Number.isNaN(column) ? null : column];
+    }));
 }
 
-function buildSettingsPayload() {
-    const cols = sheetsData[currentSheet] || [];
+function buildSettingsPayload(mappedSheets = sheetsData, mappedSheet = currentSheet) {
+    const cols = mappedSheets[mappedSheet] || [];
     const categories = {};
     cols.forEach(c => {
         if (c.type === 'score' && c.category && c.category !== 'Resource Speaker' && c.category !== 'Feedbacks') {
@@ -3236,28 +3137,11 @@ function buildSettingsPayload() {
     }
     const feedbackCols = cols.filter(c => c.type === 'feedback').sort((a, b) => a.index - b.index);
     const feedback = feedbackCols.map(c => c.index + 1);  // flat ordered array of 1-based col indices
-    const _riSex   = letterToCol(document.getElementById('ri_sex').value);
-    const _riName  = letterToCol(document.getElementById('ri_name').value);
-    const _riEmail = letterToCol(document.getElementById('ri_email').value);
-    const _riType  = letterToCol(document.getElementById('ri_type').value);
-    const _riDesig = letterToCol(document.getElementById('ri_desig').value);
-    const _riSchool= letterToCol(document.getElementById('ri_school').value);
-    const respondent_info_cols = {
-        fullname:         isNaN(_riName)   ? null : _riName,
-        email:            isNaN(_riEmail)  ? null : _riEmail,
-        sex:              isNaN(_riSex)    ? null : _riSex,
-        participant_type: isNaN(_riType)   ? null : _riType,
-        designation:      isNaN(_riDesig)  ? null : _riDesig,
-        school:           isNaN(_riSchool) ? null : _riSchool,
-    };
-    const thresholdLabels = ['Outstanding', 'Very Satisfactory', 'Satisfactory', 'Needs Improvement'];
-    const thresholdInputs = document.querySelectorAll('#sec-settings .threshold-input');
-    const result_thresholds = thresholdLabels.map((label, i) => ({ label, pct: thresholdInputs[i] ? parseInt(thresholdInputs[i].value) || 0 : 0 }));
     const sheet_overrides = {};
-    const sheetNames = Object.keys(sheetsData);
+    const sheetNames = Object.keys(mappedSheets);
     if (sheetNames.length > 1) {
         sheetNames.slice(1).forEach(sn => {
-            const sCols = sheetsData[sn];
+            const sCols = mappedSheets[sn];
             const sSpkCols = sCols.filter(c => c.type === 'score' && c.category === 'Resource Speaker');
 
             let sActiveSpeakers = [];
@@ -3281,7 +3165,6 @@ function buildSettingsPayload() {
     }
     return {
         categories,
-        category_styles: buildCategoryStylesForSave(),
         speaker_slots: speakerSlots,
         // NOTE: speaker_criteria is intentionally NOT sent here anymore.
         // This function runs on every routine import (proceedToCompute ->
@@ -3297,18 +3180,15 @@ function buildSettingsPayload() {
         // a dedicated settings control), never as a side effect of importing
         // a file.
         feedback_columns: feedback,
-        respondent_info_cols,
+        respondent_info_cols: readRespondentInfoColumns(),
         excluded_keywords: [...excludedKeywords],
-        scale_candidates: [...scaleCandidates],
-        result_thresholds,
-        skip_sheets: [...skipSheets],
         sheet_overrides
     };
 }
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// TAG INPUT HELPERS (Excluded Keywords, Scale Candidates, Skip Sheets)
+// TAG INPUT HELPERS (Excluded Keywords and Skip Sheets)
 // ═══════════════════════════════════════════════════════════════════════════════
 let excludedKeywords = ['privacy', 'email', 'e-mail', 'gmail', 'electronic mail', 'koreo', 'name', 'time', 'id', 'timestamp', 'sex', 'gender', 'school', 'office', 'designation', 'position', 'district', 'region', 'contact', 'respondent', 'participants'];
 function renderExcludedKeywords() {
@@ -3318,33 +3198,34 @@ function renderExcludedKeywords() {
 function removeExcKeyword(i) { excludedKeywords.splice(i, 1); renderExcludedKeywords(); }
 function excKeydown(e) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); const v = e.target.value.trim().toLowerCase(); if (v && !excludedKeywords.includes(v)) excludedKeywords.push(v); e.target.value = ''; renderExcludedKeywords(); } }
 
-let scaleCandidates = [4, 5, 7];
-function renderScaleCandidates() {
-    const wrap = document.getElementById('scaleWrap');
-    wrap.innerHTML = scaleCandidates.map((s, i) => `<span class="ctag" style="background:#D1FAE5;color:#065F46;border-color:#A7F3D0">${s}<button class="ctag-rm" onclick="removeScaleCand(${i})">✕</button></span>`).join('') + `<input class="tag-in" id="scaleIn" placeholder="add…" style="width:40px" onkeydown="scaleKeydown(event)">`;
-}
-function removeScaleCand(i) { scaleCandidates.splice(i, 1); renderScaleCandidates(); }
-function scaleKeydown(e) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); const v = parseInt(e.target.value.trim()); if (v && !scaleCandidates.includes(v)) scaleCandidates.push(v); e.target.value = ''; scaleCandidates.sort((a, b) => a - b); renderScaleCandidates(); } }
-
-let skipSheets = ['summary', 'cover'];
+const DEFAULT_SKIP_SHEETS = ['consolidated', 'summary', 'report', 'overview', 'total', 'cover'];
+let skipSheets = [...DEFAULT_SKIP_SHEETS];
 function renderSkipSheets() {
     const wrap = document.getElementById('skipWrap');
-    wrap.innerHTML = skipSheets.map((s, i) => `<span class="ctag" style="background:#FEE2E2;color:#991B1B;border-color:#FECACA">${s}<button class="ctag-rm" onclick="removeSkipSheet(${i})">✕</button></span>`).join('') + `<input class="tag-in" id="skipIn" placeholder="sheet name…" style="width:110px" onkeydown="skipKeydown(event)">`;
-    const activeNote = document.querySelector('#sec-settings .cfg-card div[style*="margin-top:8px"]');
-    if (activeNote) {
-        const activeSheetsList = Object.keys(sheetsData).filter(s => !skipSheets.includes(s.toLowerCase()));
-        activeNote.innerHTML = 'Currently active sheets: ' + activeSheetsList.map(s => `<strong style="color:var(--green)">${s}</strong>`).join(', ');
-    }
+    wrap.innerHTML = skipSheets.map((name, i) =>
+        `<span class="ctag" style="background:#FEE2E2;color:#991B1B;border-color:#FECACA">${escapeHtml(name)}<button class="ctag-rm" aria-label="Remove from skip list" onclick="removeSkipSheet(${i})">×</button></span>`
+    ).join('') + '<input class="tag-in" id="skipIn" aria-label="Worksheet tab name" placeholder="Sheet name" style="width:110px" onkeydown="skipKeydown(event)">';
+    const note = document.getElementById('includedSheetsNote');
+    const included = [...getWorkbookSheetLabels(skipSheets).keys()];
+    note.hidden = workbookSheets.size === 0;
+    note.textContent = included.length ? 'Sheets to import: ' + included.join(', ') : 'All worksheets with data are on the skip list.';
 }
 function removeSkipSheet(i) { skipSheets.splice(i, 1); renderSkipSheets(); }
-function skipKeydown(e) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); const v = e.target.value.trim().toLowerCase(); if (v && !skipSheets.includes(v)) skipSheets.push(v); e.target.value = ''; renderSkipSheets(); } }
+function skipKeydown(event) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const name = event.target.value.trim().toLowerCase();
+    if (name && !skipSheets.includes(name)) skipSheets.push(name);
+    renderSkipSheets();
+    document.getElementById('skipIn').focus();
+}
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SAVED COLUMN CONFIGURATIONS — Load / Save / Apply / Delete
 // ═══════════════════════════════════════════════════════════════════════════════
 async function loadSavedConfigs() {
-    const lists = [document.getElementById('savedConfigsList'), document.getElementById('savedConfigsListBackup')].filter(Boolean);
+    const lists = [document.getElementById('savedConfigsList'), document.getElementById('savedConfigsListSettings')].filter(Boolean);
     try {
         const res = await fetch(CONFIG.API_URL + '/column_configs.php');
         const data = await res.json();
@@ -3424,8 +3305,7 @@ async function applySavedConfig(id) {
             }
 
             document.getElementById('heroSub').innerHTML =
-                `Config <strong style="color:#93C5FD">${escapeHtml(data.config.name)}</strong> staged — 
-                 <strong>now import your Excel file</strong> and columns will be auto-mapped.`;
+                `Config <strong>${escapeHtml(data.config.name)}</strong> is ready. Choose a file to apply it.`;
 
             showToast('✓ Config staged — import your file now', 'info');
             return;
@@ -3444,7 +3324,7 @@ async function applySavedConfig(id) {
         }
 
         document.getElementById('heroSub').innerHTML =
-            `Config <strong style="color:#93C5FD">${escapeHtml(data.config.name)}</strong> applied to current file.`;
+            `Config <strong>${escapeHtml(data.config.name)}</strong> applied to current file.`;
 
         closeEP();
         renderCatLegend();
@@ -3546,12 +3426,16 @@ function openSaveConfigModal() {
     document.getElementById('cfgName').value = document.getElementById('fileNameLabel').textContent || '';
     document.getElementById('cfgDesc').value = '';
     document.getElementById('cfgSaveStatus').hidden = true;
-    document.getElementById('saveConfigModal').classList.add('modal--open');
+    const modal = document.getElementById('saveConfigModal');
+    modal.hidden = false;
+    modal.classList.add('modal--open');
     document.getElementById('cfgName').focus();
 }
 
 function closeSaveConfigModal() {
-    document.getElementById('saveConfigModal').classList.remove('modal--open');
+    const modal = document.getElementById('saveConfigModal');
+    modal.classList.remove('modal--open');
+    modal.hidden = true;
 }
 
 async function submitSaveConfig(e) {
@@ -3761,13 +3645,16 @@ async function logout() {
 document.addEventListener('DOMContentLoaded', async () => {
     if (!(await checkAuthentication())) return;
 
+    if (typeof NotificationSystem !== 'undefined' && !document.getElementById('notificationBell')) {
+        NotificationSystem.init();
+    }
+
     // Load categories from DB FIRST — dropdowns and drift check depend on this
     await loadCategoriesFromDB();
 
     // Initialize column mapper
     init();
     renderExcludedKeywords();
-    renderScaleCandidates();
     renderSkipSheets();
     loadRulesFromStorage();
     

@@ -18,10 +18,9 @@
 require_once __DIR__ . '/category_matching.php';
 
 // ── Rating helpers ────────────────────────────────────────────────────────────
-function getRatingFromScale(float $avg, string $type = 'category'): array {
+function loadActiveRatingScale(string $type): array {
     try {
         $pdo = getDB();
-
         $stmt = $pdo->prepare("
             SELECT min_score, max_score, level_of_agreement, descriptive_equivalent
             FROM rating_scales
@@ -29,23 +28,24 @@ function getRatingFromScale(float $avg, string $type = 'category'): array {
             ORDER BY display_order ASC
         ");
         $stmt->execute([$type]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Exception $e) {
+        return [];
+    }
+}
 
-        $scales = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        // If DB has data, use it
-        if (!empty($scales)) {
-            foreach ($scales as $scale) {
-                if ($avg >= $scale['min_score'] && $avg <= $scale['max_score']) {
-                    return [
-                        'level' => $scale['level_of_agreement'],
-                        'description' => $scale['descriptive_equivalent']
-                    ];
-                }
+function getRatingFromScale(float $avg, string $type = 'category', ?array $scales = null): array {
+    $scales ??= loadActiveRatingScale($type);
+    if ($scales) {
+        foreach ($scales as $scale) {
+            if ($avg >= $scale['min_score'] && $avg <= $scale['max_score']) {
+                return [
+                    'level' => $scale['level_of_agreement'],
+                    'description' => $scale['descriptive_equivalent']
+                ];
             }
         }
-
-    } catch (Exception $e) {
-        // silently fall back
+        return ['level' => 'N/A', 'description' => 'Unrated'];
     }
 
     // FALLBACK (same as your JS)
@@ -85,8 +85,8 @@ function getRatingFromScale(float $avg, string $type = 'category'): array {
 }
 
 // ── Shortcut helper ───────────────────────────────────────────────────────────
-function getResultLabel(float $avg, string $type = 'category'): string {
-    return getRatingFromScale($avg, $type)['description'];
+function getResultLabel(float $avg, string $type = 'category', ?array $scales = null): string {
+    return getRatingFromScale($avg, $type, $scales)['description'];
 }
 
 // ── Compute and insert category_averages ──────────────────────────────────────

@@ -72,8 +72,8 @@ try {
     }
 
     // Validate input
-    $token = isset($data['token']) ? trim($data['token']) : null;
-    $code = isset($data['code']) ? trim($data['code']) : null;
+    $token = is_string($data['token'] ?? null) ? trim($data['token']) : '';
+    $code = is_string($data['code'] ?? null) ? trim($data['code']) : '';
 
     if (!$token) {
         $response->error('Reset token is missing. Please restart the password reset process.', ['field' => 'token'], 400);
@@ -97,57 +97,12 @@ try {
     auditEnsureTable($pdo);
 
     
-    // First, let's check what tokens exist in the database
-    $checkQuery = "SELECT token, code, is_used, expires_at, 
-                   (expires_at > NOW()) as is_valid_time,
-                   NOW() as server_time
-                   FROM password_reset_tokens 
-                   WHERE token = :token";
-    $checkStmt = $pdo->prepare($checkQuery);
-    $checkStmt->bindParam(':token', $token, PDO::PARAM_STR);
-    $checkStmt->execute();
-    $existingToken = $checkStmt->fetch(PDO::FETCH_ASSOC);
-
-    if ($existingToken) {
-    } else {
-    }
-
-    // Verify the code
     $resetToken = new PasswordResetToken($pdo);
+    $pdo->beginTransaction();
     $tokenData = $resetToken->verifyResetCode($token, $code);
+    $pdo->commit();
 
     if (!$tokenData) {
-        // Provide more detailed error message
-        if ($existingToken) {
-            if ($existingToken['is_used'] == 1) {
-                auditLog([
-                    'pdo' => $pdo,
-                    'action' => 'password_reset_verify_code',
-                    'module' => 'auth',
-                    'status' => 'failed',
-                    'description' => 'Reset code verification attempted with already used token',
-                ]);
-                $response->error('This verification code has already been used', [], 400);
-            } elseif ($existingToken['is_valid_time'] == 0) {
-                auditLog([
-                    'pdo' => $pdo,
-                    'action' => 'password_reset_verify_code',
-                    'module' => 'auth',
-                    'status' => 'failed',
-                    'description' => 'Reset code verification attempted with expired token',
-                ]);
-                $response->error('This verification code has expired', [], 400);
-            } elseif ($existingToken['code'] !== $code) {
-                auditLog([
-                    'pdo' => $pdo,
-                    'action' => 'password_reset_verify_code',
-                    'module' => 'auth',
-                    'status' => 'failed',
-                    'description' => 'Reset code verification failed due to incorrect code',
-                ]);
-                $response->error('Incorrect verification code', [], 400);
-            }
-        }
         auditLog([
             'pdo' => $pdo,
             'action' => 'password_reset_verify_code',
@@ -174,22 +129,16 @@ try {
         'message' => 'Code verified successfully'
     ], 'Code verified', 200);
 
-} catch (PDOException $e) {
+} catch (Throwable $e) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log('Password reset verification failed: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Database error occurred',
-        'errors' => [],
-        'debug' => $e->getMessage() // Remove in production
-    ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
-    
-} catch (Exception $e) {
-    http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => $e->getMessage(),
-        'errors' => [],
-        'debug' => $e->getMessage() // Remove in production
+        'message' => 'Unable to verify the code. Please try again.',
+        'errors' => []
     ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
 }
 

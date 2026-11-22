@@ -3,25 +3,14 @@
  * api.php — evaluation_db Schema API
  * Connects to your MySQL/MariaDB database and returns live schema info.
  *
- * USAGE (place on your PHP server and point to your DB):
+ * USAGE (authenticated SDO administrators):
  *   GET api.php?action=tables          → list all tables
  *   GET api.php?action=columns&table=X → columns for table X
  *   GET api.php?action=relations       → all foreign key relations
  *   GET api.php?action=schema          → full schema dump (tables + relations)
  *   GET api.php?action=count&table=X   → row count for table X
  *
- * Update the DB config below before deploying.
  */
-
-// ============================================================
-// CONFIG — update these values
-// ============================================================
-define('DB_HOST', 'localhost');
-define('DB_PORT', '3306');
-define('DB_NAME', 'evaluation_db');
-define('DB_USER', 'root');         // ← your DB username
-define('DB_PASS', '');             // ← your DB password
-define('DB_CHARSET', 'utf8mb4');
 
 // SECURITY: Secure CORS configuration
 require_once dirname(__DIR__) . '/config/security.php';
@@ -31,26 +20,20 @@ handlePreflight();
 
 header('Content-Type: application/json; charset=utf-8');
 
-// ============================================================
-// DB CONNECTION
-// ============================================================
-function getConnection(): PDO {
-    $dsn = sprintf(
-        'mysql:host=%s;port=%s;dbname=%s;charset=%s',
-        DB_HOST, DB_PORT, DB_NAME, DB_CHARSET
-    );
-    try {
-        $pdo = new PDO($dsn, DB_USER, DB_PASS, [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES   => false,
-        ]);
-        return $pdo;
-    } catch (PDOException $e) {
-        http_response_code(500);
-        echo json_encode(['error' => 'DB connection failed: ' . $e->getMessage()]);
-        exit;
-    }
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
+    http_response_code(405);
+    echo json_encode(['error' => 'Method not allowed.']);
+    exit;
+}
+
+require_once dirname(__DIR__) . '/config/database.php';
+require_once dirname(__DIR__) . '/config/auth_middleware.php';
+
+$user = authenticate('sdo_personnel');
+if (!$user || ($user['role'] ?? '') !== 'admin') {
+    http_response_code($user ? 403 : 401);
+    echo json_encode(['error' => $user ? 'Access denied.' : 'Unauthorized.']);
+    exit;
 }
 
 // ============================================================
@@ -139,7 +122,7 @@ function getFullSchema(PDO $pdo): array {
 $action = $_GET['action'] ?? 'schema';
 $table  = isset($_GET['table']) ? preg_replace('/[^a-zA-Z0-9_]/', '', $_GET['table']) : null;
 
-$pdo = getConnection();
+$pdo = getDB();
 
 switch ($action) {
     case 'tables':

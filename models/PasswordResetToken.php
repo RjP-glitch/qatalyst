@@ -24,50 +24,25 @@ class PasswordResetToken {
     /**
      * Create a new reset token
      */
-    public function createResetToken($user_id) {
+    public function createResetToken(int $userId, string $token): ?array {
+        $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $this->conn->beginTransaction();
         try {
-            // Generate unique token
-            $token = bin2hex(random_bytes(50));
-            
-            // Generate 6-digit code
-            $code = str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
-            
-            // Set expiration (15 minutes from now) - using Asia/Manila timezone
-            $expires_at = date('Y-m-d H:i:s', strtotime('+15 minutes'));
-            
-            // Delete any existing tokens for this user
-            $delete_query = "DELETE FROM " . $this->table . " WHERE user_id = :user_id";
-            $delete_stmt = $this->conn->prepare($delete_query);
-            $delete_stmt->bindParam(':user_id', $user_id, PDO::PARAM_INT);
-            $delete_stmt->execute();
-            
-            // Insert new token
-            $query = "INSERT INTO " . $this->table . " 
-                      (user_id, token, code, expires_at) 
-                      VALUES (:user_id, :token, :code, :expires_at)";
-            
-            $stmt = $this->conn->prepare($query);
-            
-            if (!$stmt) {
-                return null;
+            $delete = $this->conn->prepare('DELETE FROM password_reset_tokens WHERE user_id = ?');
+            $delete->execute([$userId]);
+
+            $insert = $this->conn->prepare("
+                INSERT INTO password_reset_tokens (user_id, token, code, expires_at)
+                VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))
+            ");
+            $insert->execute([$userId, $token, $code]);
+            $this->conn->commit();
+            return ['code' => $code];
+        } catch (Throwable $e) {
+            if ($this->conn->inTransaction()) {
+                $this->conn->rollBack();
             }
-            
-            $stmt->bindParam(':user_id', $user_id, PDO::PARAM_INT);
-            $stmt->bindParam(':token', $token, PDO::PARAM_STR);
-            $stmt->bindParam(':code', $code, PDO::PARAM_STR);
-            $stmt->bindParam(':expires_at', $expires_at, PDO::PARAM_STR);
-            
-            if ($stmt->execute()) {
-                return [
-                    'token' => $token,
-                    'code' => $code,
-                    'expires_at' => $expires_at
-                ];
-            }
-            
-            return null;
-            
-        } catch (PDOException $e) {
+            error_log('Could not create a password reset token: ' . $e->getMessage());
             return null;
         }
     }
@@ -75,40 +50,29 @@ class PasswordResetToken {
     /**
      * Verify reset code
      */
-    public function verifyResetCode($token, $code) {
-        try {
-            // Get current time in Asia/Manila timezone
-            $current_time = date('Y-m-d H:i:s');
-            
-            $query = "SELECT * FROM " . $this->table . " 
-                      WHERE token = :token 
-                      AND code = :code 
-                      AND is_used = 0 
-                      AND expires_at > :current_time
-                      LIMIT 1";
-            
-            $stmt = $this->conn->prepare($query);
-            
-            if (!$stmt) {
-                return null;
-            }
-            
-            $stmt->bindParam(':token', $token, PDO::PARAM_STR);
-            $stmt->bindParam(':code', $code, PDO::PARAM_STR);
-            $stmt->bindParam(':current_time', $current_time, PDO::PARAM_STR);
-            
-            $stmt->execute();
-            
-            $result = $stmt->fetch(PDO::FETCH_ASSOC);
-            
-            if ($result) {
-            }
-            
-            return $result ? $result : null;
-            
-        } catch (PDOException $e) {
+    public function verifyResetCode(string $token, string $code): ?array {
+        if (!$this->conn->inTransaction()) {
+            throw new LogicException('Reset code verification requires a transaction.');
+        }
+
+        $stmt = $this->conn->prepare(
+            "SELECT id, user_id, code FROM password_reset_tokens
+             WHERE token = ? AND is_used = 0 AND attempts < 5 AND expires_at > NOW()
+             LIMIT 1 FOR UPDATE"
+        );
+        $stmt->execute([$token]);
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$result) {
             return null;
         }
+
+        if (!hash_equals((string)$result['code'], $code)) {
+            $update = $this->conn->prepare('UPDATE password_reset_tokens SET attempts = attempts + 1 WHERE id = ?');
+            $update->execute([$result['id']]);
+            return null;
+        }
+
+        return $result;
     }
 
     /**

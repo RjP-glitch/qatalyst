@@ -7,7 +7,7 @@
  * GET    ?action=list               → list all documents for session user
  * POST   action=save                → upsert (create or update) a document
  * POST   action=submit&id=N         → change status draft→submitted + create school_submission
- * POST   action=delete&id=N         → soft-delete (draft only)
+ * POST   action=delete&id=N         → delete an unsubmitted draft
  */
 
 error_reporting(E_ALL);
@@ -2323,13 +2323,9 @@ function handleEditRequest(PDO $pdo, array $user, int $id, string $reason): void
 
 function handleDelete(PDO $pdo, int $userId, int $id): void
 {
-    // Fetch the document first to verify ownership and check deletability.
-    // Deletable statuses: 'draft' (never submitted) and returned documents
-    // (the JS shows the trash button for isReturned docs, so PHP must allow it).
-    $doc = null;
     try {
         $sel = $pdo->prepare(
-            "SELECT id, status FROM school_tuition_documents WHERE id = :id AND user_id = :uid LIMIT 1"
+            "SELECT status, edit_request_status FROM school_tuition_documents WHERE id = :id AND user_id = :uid LIMIT 1"
         );
         $sel->execute([':id' => $id, ':uid' => $userId]);
         $doc = $sel->fetch(PDO::FETCH_ASSOC);
@@ -2342,11 +2338,17 @@ function handleDelete(PDO $pdo, int $userId, int $id): void
         jsonError('Document not found or access denied.', 404);
     }
 
-    // Only allow deletion of draft or returned documents.
-    $deletableStatuses = ['draft', 'returned', 'returned_for_correction'];
-    if (!in_array(strtolower(trim((string) $doc['status'])), $deletableStatuses, true)) {
-        jsonError('Cannot delete — only draft or returned documents can be deleted.', 409);
+    if ($doc['status'] !== 'draft' || $doc['edit_request_status'] === 'approved') {
+        jsonError('Only unsubmitted tuition drafts can be deleted.', 409);
     }
+
+    $submissionLinks = ['file_path = :file_path'];
+    $deleteParams = [':id' => $id, ':uid' => $userId, ':file_path' => 'school_tuition_documents:' . $id];
+    if (tableHasColumn($pdo, 'school_submissions', 'calendar_document_id')) {
+        $submissionLinks[] = 'calendar_document_id = :linked_document_id';
+        $deleteParams[':linked_document_id'] = $id;
+    }
+    $submissionLinkSql = implode(' OR ', $submissionLinks);
 
     try { ensureTuitionExportsTable($pdo); } catch (Throwable $e) {
         error_log('school-portal-tuition.php DELETE export table check: ' . $e->getMessage());
@@ -2361,32 +2363,23 @@ function handleDelete(PDO $pdo, int $userId, int $id): void
     try {
         $pdo->beginTransaction();
 
-        if ($exportFilename !== null) {
-            $pdo->prepare('DELETE FROM school_tuition_exports WHERE tuition_document_id = :id')->execute([':id' => $id]);
+        $delete = $pdo->prepare(
+            "DELETE FROM school_tuition_documents
+             WHERE id = :id AND user_id = :uid
+               AND status = 'draft' AND COALESCE(edit_request_status, '') <> 'approved'
+               AND NOT EXISTS (
+                   SELECT 1 FROM school_submissions
+                   WHERE type IN ('tuition', 'no_tuition') AND ({$submissionLinkSql})
+               )"
+        );
+        $delete->execute($deleteParams);
+        if ($delete->rowCount() === 0) {
+            $pdo->rollBack();
+            jsonError('Only unsubmitted tuition drafts can be deleted.', 409);
         }
 
-        // Remove the main document
-        $pdo->prepare(
-            "DELETE FROM school_tuition_documents WHERE id = :id AND user_id = :uid"
-        )->execute([':id' => $id, ':uid' => $userId]);
-
-        // Also remove the matching school_submissions row so the SDO queue and
-        // notification count stay accurate. Without this the submission stays
-        // visible to the SDO even after the school deletes it.
-        if (tableHasColumn($pdo, 'school_submissions', 'calendar_document_id')) {
-            $pdo->prepare(
-                "DELETE FROM school_submissions
-                 WHERE calendar_document_id = :doc_id AND type = 'tuition' AND user_id = :uid"
-            )->execute([':doc_id' => $id, ':uid' => $userId]);
-        } else {
-            // Fallback: match by user + type + file_path if calendar_document_id
-            // column is absent, so we only remove the row for THIS document.
-            $filePath = 'school_tuition_documents:' . $id;
-            $pdo->prepare(
-                "DELETE FROM school_submissions
-                 WHERE user_id = :uid AND type = 'tuition' AND file_path = :file_path
-                 ORDER BY id DESC LIMIT 1"
-            )->execute([':uid' => $userId, ':file_path' => $filePath]);
+        if ($exportFilename !== null) {
+            $pdo->prepare('DELETE FROM school_tuition_exports WHERE tuition_document_id = :id')->execute([':id' => $id]);
         }
 
         $pdo->commit();

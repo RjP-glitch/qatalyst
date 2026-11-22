@@ -4,6 +4,17 @@ const ADS = (() => {
     let expandedMenus = {};
     let allRecords = [];
     let detailRecordId = null;
+    let statusUpdateInProgress = false;
+    let selectedType = 'all';
+    let searchQuery = '';
+
+    const RETURN_FOR_CORRECTION = 'Returned for Correction';
+    const FORWARD_STATUS_LABELS = {
+        'Pending Review': 'Move to Pending Review',
+        'For Endorsement': 'For Endorsement',
+        'Approved': 'Approve',
+        'Released to School': 'Release to School',
+    };
 
     function esc(v) {
         return String(v == null ? '' : v)
@@ -13,59 +24,18 @@ const ADS = (() => {
             .replace(/"/g, '&quot;');
     }
 
-    function escJsSingle(v) {
-        return String(v == null ? '' : v)
-            .replace(/\\/g, '\\\\')
-            .replace(/'/g, "\\'")
-            .replace(/\r/g, '\\r')
-            .replace(/\n/g, '\\n');
-    }
-
     function apiUrl(path) {
         return (typeof CONFIG !== 'undefined' && CONFIG.API_URL) ? (CONFIG.API_URL + path) : path;
     }
 
-    function toAbsoluteUrl(rawUrl) {
+    function submissionFileUrl(rawUrl) {
         const raw = String(rawUrl || '').trim();
-        if (!raw) return '';
-        if (/^https?:\/\//i.test(raw)) return raw;
-        const base = raw.startsWith('/') ? window.location.origin : window.location.href;
-        try { return new URL(raw, base).toString(); }
-        catch (_) { return raw; }
-    }
-
-    function isSameOriginUrl(rawUrl) {
-        const abs = toAbsoluteUrl(rawUrl);
-        if (!abs) return false;
-        try { return new URL(abs).origin === window.location.origin; }
-        catch (_) { return false; }
-    }
-
-    function ensureCalendarPreviewStyles() {
-        const head = document.head;
-        if (!head) return;
-        if (!document.getElementById('adsPortalCalendarCss')) {
-            const link = document.createElement('link');
-            link.id   = 'adsPortalCalendarCss';
-            link.rel  = 'stylesheet';
-            link.href = 'css/school-portal-calendar.css?v39';
-            head.appendChild(link);
-        }
-    }
-
-    // Reuses the school portal's own tuition-builder stylesheet so the admin
-    // preview renders with the exact same official-document look (DepEd
-    // letterhead, seals, "Breakdown of School Fees" table) the school sees,
-    // instead of maintaining a second, unstyled copy of those rules here.
-    function ensureTuitionPreviewStyles() {
-        const head = document.head;
-        if (!head) return;
-        if (!document.getElementById('adsPortalTuitionCss')) {
-            const link = document.createElement('link');
-            link.id   = 'adsPortalTuitionCss';
-            link.rel  = 'stylesheet';
-            link.href = 'css/school-portal-tuition.css?v1';
-            head.appendChild(link);
+        if (!raw || /^school_(?:calendar|tuition)_documents:/i.test(raw)) return '';
+        try {
+            const url = new URL(raw, window.location.href);
+            return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+        } catch (_) {
+            return '';
         }
     }
 
@@ -89,14 +59,14 @@ const ADS = (() => {
     }
 
     function normalizeWorkflowStatus(status) {
-        const key = String(status || '').trim().toLowerCase().replace(/_/g, ' ');
+        const key = String(status || '').trim().toLowerCase().replace(/[_-]/g, ' ');
         if (['pending', 'pending review', 'submitted', 'review pending'].includes(key)) return 'Pending Review';
         if (['review', 'endorsed', 'for endorsement'].includes(key)) return 'For Endorsement';
         if (key === 'approved') return 'Approved';
         if (['released', 'released to school'].includes(key)) return 'Released to School';
-        if (['returned', 'rejected', 'returned for correction'].includes(key)) return 'Returned for Correction';
+        if (['returned', 'rejected', 'returned for correction', 'returned for revision'].includes(key)) return RETURN_FOR_CORRECTION;
         if (key === 'draft' || key === 'draft (for edit)') return 'draft';
-        return 'Pending Review';
+        return '';
     }
 
     function nextWorkflowStatuses(status) {
@@ -106,38 +76,43 @@ const ADS = (() => {
             'For Endorsement': ['Approved', 'Returned for Correction'],
             'Approved': ['Released to School', 'Returned for Correction'],
             'Released to School': [],
-            'Returned for Correction': ['Pending Review', 'draft'],
             'draft': ['Pending Review'],
         };
         return [current, ...(next[current] || [])];
     }
 
-    function populateStatusOptions(select, record, batchRecords = null) {
-        if (!select) return;
-        const current = normalizeWorkflowStatus(record?.status);
-        let allowed = nextWorkflowStatuses(current);
-        if (Array.isArray(batchRecords) && batchRecords.length > 1) {
-            for (const item of batchRecords) {
-                const itemAllowed = new Set(nextWorkflowStatuses(item.status));
-                allowed = allowed.filter(status => itemAllowed.has(status));
-            }
+    function detailStatusActions(records) {
+        const statuses = records.map(record => normalizeWorkflowStatus(record.status));
+        if (records.some(record => record.edit_request_pending) || statuses.includes('') || statuses.includes(RETURN_FOR_CORRECTION)) {
+            return { canReturn: false, nextStatus: '' };
         }
-        if (record?.edit_request_pending) allowed = ['Edit Requested'];
-        const labels = { draft: 'Draft (For Edit)' };
-        select.innerHTML = allowed.map(status =>
-            `<option value="${esc(status)}">${esc(labels[status] || status)}</option>`
-        ).join('');
-        select.value = record?.edit_request_pending ? 'Edit Requested' : current;
-        select.disabled = !!record?.edit_request_pending;
+        const canApply = status => statuses.some(current => current !== status)
+            && statuses.every(current => nextWorkflowStatuses(current).includes(status));
+        return {
+            canReturn: canApply(RETURN_FOR_CORRECTION),
+            nextStatus: Object.keys(FORWARD_STATUS_LABELS).find(canApply) || '',
+        };
     }
 
-    function fileExt(nameOrPath) {
-        const v = String(nameOrPath || '').trim();
-        if (!v) return '';
-        const clean = v.split('?')[0].split('#')[0];
-        const idx = clean.lastIndexOf('.');
-        if (idx < 0) return '';
-        return clean.slice(idx + 1).toLowerCase();
+    function setStatusMessage(element, text = '', state = '') {
+        element.textContent = text;
+        element.className = state ? `dsf-msg ${state}` : 'dsf-msg';
+    }
+
+    function renderDetailStatusActions(records) {
+        const { canReturn, nextStatus } = detailStatusActions(records);
+        const footer = document.getElementById('adsDetailFooter');
+        const returnBtn = document.getElementById('adsReturnBtn');
+        const advanceBtn = document.getElementById('adsAdvanceBtn');
+        returnBtn.hidden = !canReturn;
+        returnBtn.disabled = statusUpdateInProgress;
+        advanceBtn.hidden = !nextStatus;
+        advanceBtn.disabled = statusUpdateInProgress;
+        advanceBtn.dataset.status = nextStatus;
+        advanceBtn.innerHTML = nextStatus
+            ? `${esc(FORWARD_STATUS_LABELS[nextStatus])} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>`
+            : '';
+        footer.hidden = !canReturn && !nextStatus && !document.getElementById('adsDetailMsg').textContent;
     }
 
     function typeLabel(record) {
@@ -201,7 +176,7 @@ const ADS = (() => {
         if (!record) return null;
         const meta = getPermitMeta(record);
         const bid = String(meta?.permit_batch_id || '').trim();
-        return bid || ('solo-' + record.id);
+        return bid ? `${record.user_id || ''}:${bid}` : 'solo-' + record.id;
     }
 
     /* Groups an array of permit records into an ordered Map: batchId → records[].
@@ -218,11 +193,21 @@ const ADS = (() => {
         return map;
     }
 
-    /* Returns ALL records that belong to the same batch as `record`.
-       Used when opening the detail modal so we can list every file. */
-    function getBatchSiblings(record) {
+    /* Includes every file in a permit application. */
+    function getSubmissionRecords(record) {
+        if (String(record.type || '').toLowerCase() !== 'permit') return [record];
         const bid = getPermitBatchId(record);
         return allRecords.filter((r) => String(r.type || '').toLowerCase() === 'permit' && getPermitBatchId(r) === bid);
+    }
+
+    function renderSavedIndorsementButton(record) {
+        const button = document.getElementById('adsSavedIndorsementBtn');
+        if (!button) return;
+        button.hidden = !record || !getSubmissionRecords(record).some(item =>
+            Number(item.indorsement_count) > 0
+            || ['For Endorsement', 'Approved', 'Released to School'].includes(normalizeWorkflowStatus(item.status))
+            || (Array.isArray(item.history) && item.history.some(event => normalizeWorkflowStatus(event?.status) === 'For Endorsement'))
+        );
     }
 
     /* Merges history arrays from all records in a batch into a single
@@ -340,7 +325,7 @@ const ADS = (() => {
 
     async function fetchRecords(silent = false) {
         const body   = document.getElementById('adsBody');
-        const type   = document.getElementById('adsType')?.value   || 'all';
+        const type = selectedType;
 
         if (!silent && body) body.innerHTML = '<div class="all-docs-empty"><i class="fa-solid fa-spinner fa-spin"></i>&nbsp; Loading submissions...</div>';
 
@@ -349,20 +334,23 @@ const ADS = (() => {
         try {
             const res  = await fetch(url, { credentials: 'include' });
             const json = await res.json();
+            if (type !== selectedType) return;
             if (!res.ok || !json.success) throw new Error(json.message || 'Failed to load submissions.');
             allRecords = Array.isArray(json.records) ? json.records : [];
             renderCards();
+            if (detailRecordId) renderSavedIndorsementButton(allRecords.find(record => Number(record.id) === detailRecordId));
             const requestedId = Number(new URLSearchParams(window.location.search).get('id')) || 0;
             if (!queryRecordOpened && requestedId) {
                 const requestedRecord = allRecords.find((record) => Number(record.id) === requestedId);
                 if (requestedRecord) {
                     queryRecordOpened = true;
-                    if (requestedRecord.edit_request_pending) activeTab = 'edit-requested';
+                    if (requestedRecord.edit_request_pending) activeActivity = 'edit-requested';
                     renderCards();
                     openDetailModal(requestedId);
                 }
             }
         } catch (err) {
+            if (type !== selectedType) return;
             if (silent) console.warn('documents-submitted: background refresh failed', err);
             else if (body) body.innerHTML = `<div class="all-docs-empty">${esc(err.message || 'Could not load submissions.')}</div>`;
         }
@@ -373,57 +361,63 @@ const ADS = (() => {
     ───────────────────────────────────────────────────────────────── */
     const STATUS_TABS = [
         { key: 'pending',  label: 'Pending Review',  status: 'Pending Review' },
-        { key: 'edit-requested', label: 'Edit Requested', status: 'Edit Requested' },
-        { key: 'returned', label: 'Returned',         status: 'Returned for Correction' },
         { key: 'endorsed', label: 'Indorsed to RO',   status: 'For Endorsement' },
         { key: 'approved', label: 'Approved',         status: 'Approved' },
         { key: 'released', label: 'Released',         status: 'Released to School' },
+    ];
+    const REVIEW_ACTIVITY = [
+        { key: 'edit-requested', label: 'Edit Requested', status: 'Edit Requested' },
+        { key: 'returned', label: 'Returned', status: 'Returned for Correction' },
         { key: 'history',  label: 'History',          status: null },
     ];
 
     let activeTab = 'pending';
+    let activeActivity = '';
     let historyRecordId = null;
     let queryRecordOpened = false;
+
+    function countSubmissions(records) {
+        const permitBatches = new Set();
+        let count = 0;
+        for (const record of records) {
+            if (String(record.type || '').toLowerCase() === 'permit') {
+                permitBatches.add(getPermitBatchId(record));
+            } else {
+                count++;
+            }
+        }
+        return count + permitBatches.size;
+    }
 
     function renderCards() {
         const body = document.getElementById('adsBody');
         if (!body) return;
 
-        const q = (document.getElementById('adsSearch')?.value || '').toLowerCase().trim();
+        const filtered = searchRecords();
 
-        const filtered = allRecords.filter((r) => {
-            if (!q) return true;
-            const haystack = [r.school_name, r.title, r.submitted_by, r.status, r.type, r.document_type_label, r.remarks]
-                .map((v) => String(v || '').toLowerCase()).join(' ');
-            return haystack.includes(q);
-        });
-
-        // Tab strip with search + filters embedded below tabs
         const tabsHtml = STATUS_TABS.map((tab) => {
             const isActive = activeTab === tab.key;
-            const count = tab.status === null
-                ? allRecords.length
-                : allRecords.filter(r => r.status === tab.status).length;
-            return `<button class="ads-status-tab${isActive ? ' ads-status-tab--active' : ''}"
+            const records = allRecords.filter(r => r.status === tab.status);
+            const count = countSubmissions(records);
+            return `<button type="button" class="ads-status-tab${isActive ? ' ads-status-tab--active' : ''}"
+                        aria-pressed="${isActive}" aria-controls="adsTabContent"
                         data-tab="${tab.key}" onclick="ADS.switchTab('${tab.key}')">
                         ${esc(tab.label)}
                         <span class="ads-tab-badge${isActive ? '' : ' ads-tab-badge--inactive'}">${count}</span>
                     </button>`;
         }).join('');
 
-        const currentType   = document.getElementById('adsType')?.value   || 'all';
-        const currentSearch = document.getElementById('adsSearch')?.value || '';
+        const currentType = selectedType;
 
-        const tabStripHtml = `
-            <div class="ads-tabs-strip" id="adsTabStrip">${tabsHtml}</div>
+        const filtersHtml = `
             <div class="ads-tabs-toolbar">
                 <div class="all-docs-search-wrap">
-                    <i class="fa-solid fa-magnifying-glass"></i>
-                    <input id="adsSearch" type="search" placeholder="Search school, submitted by, status, type..."
-                           value="${esc(currentSearch)}" oninput="ADS._onSearchInput(this.value)" />
+                    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                    <input id="adsSearch" type="search" aria-label="Search submissions" placeholder="Search submissions"
+                           value="${esc(searchQuery)}" oninput="ADS._onSearchInput(this.value)" />
                 </div>
                 <div class="all-docs-select-row">
-                    <select id="adsType" class="all-docs-select" onchange="ADS._onTypeChange(this.value)">
+                    <select id="adsType" class="all-docs-select" aria-label="Document type" onchange="ADS._onTypeChange(this.value)">
                         <option value="all"${currentType==='all'?' selected':''}>All Types</option>
                         <option value="calendar"${currentType==='calendar'?' selected':''}>School Calendar</option>
                         <option value="tuition"${currentType==='tuition'?' selected':''}>Tuition Fee Increase</option>
@@ -433,21 +427,47 @@ const ADS = (() => {
                 </div>
             </div>`;
 
-        let contentHtml;
-        if (activeTab === 'history') {
-            contentHtml = renderHistoryTabContent(filtered);
-        } else {
-            const tabDef     = STATUS_TABS.find(t => t.key === activeTab);
-            const tabRecords = filtered.filter(r => r.status === tabDef?.status);
-            if (!tabRecords.length) {
-                contentHtml = '<div class="all-docs-empty">No submissions in this status.</div>';
-            } else {
-                contentHtml = renderTabContent(tabRecords);
-            }
-        }
-
-        body.innerHTML = tabStripHtml + `<div class="ads-tab-content" id="adsTabContent">${contentHtml}</div>`;
+        const tabDef = STATUS_TABS.find(tab => tab.key === activeTab);
+        const activityButtons = REVIEW_ACTIVITY.map(item => {
+            const isActive = activeActivity === item.key;
+            const records = item.status === null ? allRecords : allRecords.filter(record => record.status === item.status);
+            return `<button type="button" class="ads-activity-button" data-activity="${item.key}"
+                        aria-pressed="${isActive}" aria-controls="adsWorkspaceMain" onclick="ADS.toggleActivity('${item.key}')">
+                        ${esc(item.label)}
+                        <span class="ads-activity-count">${countSubmissions(records)}</span>
+                    </button>`;
+        }).join('');
+        const activity = REVIEW_ACTIVITY.find(item => item.key === activeActivity);
+        body.innerHTML = `
+            <div class="ads-workspace">
+                <section class="ads-workspace-main" id="adsWorkspaceMain" aria-label="${activity ? esc(activity.label) : 'Submission workflow'}">
+                    ${activity ? `
+                        <div class="ads-activity-view-header">
+                            <h2 id="adsActivityViewTitle" tabindex="-1">${esc(activity.label)}</h2>
+                            <button type="button" class="ads-activity-back" onclick="ADS.returnToWorkflow()">
+                                <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to workflow
+                            </button>
+                        </div>` : `
+                        <div class="ads-tabs-strip" id="adsTabStrip" role="group" aria-label="Workflow stages">${tabsHtml}</div>`}
+                    ${filtersHtml}
+                    ${activity ? `<div class="ads-tab-content" id="adsActivityContent">${renderActivityContent(filtered, activity)}</div>`
+                        : `<div class="ads-tab-content" id="adsTabContent">${renderSubmissionStatus(filtered, tabDef.status)}</div>`}
+                </section>
+                <section class="ads-review-activity" aria-labelledby="adsActivityTitle">
+                    <h2 id="adsActivityTitle">Review Activity</h2>
+                    <div class="ads-activity-controls">${activityButtons}</div>
+                </section>
+            </div>`;
         bindCardEvents(body);
+    }
+
+    function renderSubmissionStatus(records, status) {
+        const matching = records.filter(record => record.status === status);
+        return matching.length ? renderTabContent(matching) : '<div class="all-docs-empty">No submissions in this status.</div>';
+    }
+
+    function renderActivityContent(records, activity) {
+        return activity.status === null ? renderHistoryTabContent(records) : renderSubmissionStatus(records, activity.status);
     }
 
     /* ─────────────────────────────────────────────────────────────────────
@@ -480,9 +500,10 @@ const ADS = (() => {
 
         // Permit rows — one row per batch (a batch may bundle several files)
         const permitBatches = groupPermitsByBatch(permitRecords);
-        const permitRows = Array.from(permitBatches.values())
-            .map(batch => renderPermitTableRow(batch))
-            .join('');
+        const allPermitBatches = groupPermitsByBatch(allRecords.filter(r => String(r.type || '').toLowerCase() === 'permit'));
+        const permitRows = Array.from(permitBatches, ([batchId, batch]) =>
+            renderPermitTableRow(batch, allPermitBatches.get(batchId).length)
+        ).join('');
 
         // Everything else (tuition fee, no tuition fee increase, etc.)
         const docRows = otherRecords.map(r => renderDocTableRow(r)).join('');
@@ -511,30 +532,17 @@ const ADS = (() => {
             </div>`;
     }
 
-    /* Renders one permit application (batch) as a single table row.
-       Shows the school name, app type, status, meta columns, and a
-       compact list of file chips (each individually clickable) in the
-       Details column. Clicking anywhere else on the row opens the batch
-       detail modal via the representative record. */
-    function renderPermitTableRow(batchRecords) {
+    /* Renders one permit application (batch). Open the row to view its files. */
+    function renderPermitTableRow(batchRecords, fileCount) {
         if (!batchRecords || !batchRecords.length) return '';
         const rep       = batchRepresentativeRecord(batchRecords);
         const status    = statusMeta(rep.status);
         const meta      = getPermitMeta(rep);
         const schoolLabel = meta?.school_name || rep.school_name || rep.title || '—';
-        const appLabel  = permitAppTypeLabel(meta?.app_type, meta?.app_type_label || rep.document_type_label || '');
+        const course = String(meta?.course || '').trim();
+        const courseParts = course.split(/\s*(?:[,;+&]|\band\b)\s*/i);
+        const levels = courseParts.every(deptChipClass) ? courseParts : [course];
         const hasEditReq = batchRecords.some(r => getEditRequests(r).length > 0);
-
-        // File chips — clicking opens that specific file's record; being
-        // nested inside the row, closest() resolves to the chip first.
-        const fileChips = batchRecords.map((r) => {
-            const fname = r.file_name || (r.file_path ? r.file_path.split('/').pop().split('?')[0] : 'File');
-            return `<span class="ads-permit-file-chip ads-card-click" role="button" tabindex="0"
-                data-action="open-card" data-id="${Number(r.id)}">
-                <i class="fa-solid fa-file-lines"></i>
-                <span class="ads-permit-chip-name">${esc(fname)}</span>
-            </span>`;
-        }).join('');
 
         return `
             <tr class="ads-cal-table-row ads-permit-table-row ads-card-click" role="button" tabindex="0"
@@ -544,10 +552,9 @@ const ADS = (() => {
                         <i class="fa-solid fa-file-shield"></i>
                         School Permit
                     </div>
-                    <div class="ads-permit-row-apptype">${esc(appLabel)}</div>
                     ${hasEditReq ? `<span class="ads-edit-req-badge ads-edit-req-badge-sm"><i class="fa-solid fa-pen-to-square"></i> Edit Req.</span>` : ''}
                 </td>
-                <td>—</td>
+                <td>${renderLevelChips(levels)}</td>
                 <td>${esc(schoolLabel)}</td>
                 <td>
                     <span class="ds-status-badge ${status.cls}">
@@ -557,19 +564,21 @@ const ADS = (() => {
                 <td>${esc(rep.school_year || meta?.school_year || '—')}</td>
                 <td>${esc(rep.submitted_by || '—')}</td>
                 <td>${esc(formatDate(rep.date_submitted || rep.submitted_at))}</td>
-                <td class="ads-cal-table-details-cell"><div class="ads-permit-table-files">${fileChips}</div></td>
+                <td>${fileCount} ${fileCount === 1 ? 'file' : 'files'}</td>
                 <td class="ads-cal-table-action">
                     <i class="fa-solid fa-eye" title="Click to view &amp; preview"></i>
                 </td>
             </tr>`;
     }
 
-    /* A single table row for one calendar level submission. */
+    /* A single table row for a calendar submission. */
     function renderCalendarTableRow(r) {
         const status     = statusMeta(r.status);
         const editReqs   = getEditRequests(r);
         const hasEditReq = editReqs.length > 0;
-        const levelLabel = r.cal_level || r.document_type_label || 'School Calendar';
+        const levels = Array.isArray(r.cal_levels) && r.cal_levels.length
+            ? r.cal_levels
+            : String(r.cal_level || '').split('+');
         const calInfo    = (r.cal_opening || r.cal_days)
             ? `${r.cal_opening ? `Opens ${esc(formatDate(r.cal_opening))}` : ''}${(r.cal_opening && r.cal_days) ? ' &middot; ' : ''}${r.cal_days ? `${esc(r.cal_days)}${String(r.cal_days).includes('across levels') ? '' : ' days'}` : ''}`
             : '—';
@@ -584,12 +593,7 @@ const ADS = (() => {
                     </div>
                     ${hasEditReq ? `<span class="ads-edit-req-badge ads-edit-req-badge-sm"><i class="fa-solid fa-pen-to-square"></i> Edit Req.</span>` : ''}
                 </td>
-                <td>
-                    <div class="ds-doc-type-chip ads-cal-level-chip ${deptChipClass(levelLabel)}">
-                        <i class="fa-solid fa-graduation-cap"></i>
-                        ${esc(levelLabel)}
-                    </div>
-                </td>
+                <td>${renderLevelChips(levels)}</td>
                 <td>${esc(r.school_name || r.title || '—')}</td>
                 <td>
                     <span class="ds-status-badge ${status.cls}">
@@ -606,17 +610,34 @@ const ADS = (() => {
             </tr>`;
     }
 
-    /* Returns a CSS class for color-coding the level chip, mirroring the
-       deptBadgeMeta() logic in the school portal calendar builder. */
     function deptChipClass(level) {
-        const l = String(level || '').toLowerCase();
-        if (l.includes('kinder') || l.includes('preschool'))            return 'ads-dept-kinder';
-        if (l.includes('elementary'))                                   return 'ads-dept-elem';
-        if (l.includes('junior high') || l === 'jhs' || l.includes('jhs')) return 'ads-dept-jhs';
-        if (l.includes('senior high') || l === 'shs' || l.includes('shs')) return 'ads-dept-shs';
-        if (l.includes('college'))                                      return 'ads-dept-college';
-        if (l.includes('sped'))                                         return 'ads-dept-sped';
+        const label = String(level || '').trim().toLowerCase().replace(/^basic education\s*[-–—:]\s*/, '');
+        if (/^(?:k|kg|kinder(?:garten)?|nursery|pre(?:[- ]?(?:k|school|elementary))?)$/.test(label)) return 'ads-dept-kinder';
+        if (/^(?:elem|elementary(?: school| department)?)$/.test(label)) return 'ads-dept-elem';
+        if (/^(?:jhs|junior(?: high(?: school)?)?)$/.test(label)) return 'ads-dept-jhs';
+        if (/^(?:shs|senior(?: high(?: school)?)?)$/.test(label)) return 'ads-dept-shs';
+        if (label === 'college') return 'ads-dept-college';
+        if (label === 'sped' || label === 'special education') return 'ads-dept-sped';
         return '';
+    }
+
+    function renderLevelChips(levels) {
+        const labels = [...new Set(levels.map(level => String(level || '').trim()).filter(Boolean))];
+        return labels.length
+            ? `<div class="ads-level-chips">${labels.map(level => `
+                    <span class="ds-doc-type-chip ads-cal-level-chip ${deptChipClass(level)}">
+                        <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i>${esc(level)}
+                    </span>`).join('')}</div>`
+            : '-';
+    }
+
+    function tuitionFeeSummary(mode, increasePct) {
+        if (mode === 'no_increase') return 'Retaining existing fees';
+        if (mode !== 'increase') return '';
+        const rate = Number(increasePct);
+        return increasePct != null && String(increasePct).trim() !== '' && Number.isFinite(rate)
+            ? `${rate}% proposed increase`
+            : 'Fee increase proposed';
     }
 
     /* Renders one non-calendar, non-permit submission (e.g. Tuition Fee
@@ -625,13 +646,10 @@ const ADS = (() => {
         const status     = statusMeta(r.status);
         const editReqs   = getEditRequests(r);
         const hasEditReq = editReqs.length > 0;
-        const tuitionLevels = Array.isArray(r.tuition_levels) ? r.tuition_levels : [];
-        const levelHtml = tuitionLevels.length
-            ? `<div style="display:flex;flex-wrap:wrap;gap:4px;">${tuitionLevels.map(level => `
-                    <span class="ds-doc-type-chip ads-cal-level-chip ${deptChipClass(level)}">
-                        <i class="fa-solid fa-graduation-cap"></i>${esc(level)}
-                    </span>`).join('')}</div>`
-            : '—';
+        const levels = Array.isArray(r.tuition_levels) ? r.tuition_levels : [];
+        const type = String(r.type || '').toLowerCase();
+        const mode = r.tuition_mode || (type === 'no_tuition' ? 'no_increase' : '');
+        const details = tuitionFeeSummary(mode, r.tuition_increase_pct) || (type === 'tuition' ? 'View submission' : '-');
 
         return `
             <tr class="ads-cal-table-row ads-card-click" role="button" tabindex="0"
@@ -643,7 +661,7 @@ const ADS = (() => {
                     </div>
                     ${hasEditReq ? `<span class="ads-edit-req-badge ads-edit-req-badge-sm"><i class="fa-solid fa-pen-to-square"></i> Edit Req.</span>` : ''}
                 </td>
-                <td>${levelHtml}</td>
+                <td>${renderLevelChips(levels)}</td>
                 <td>${esc(r.school_name || r.title || '—')}</td>
                 <td>
                     <span class="ds-status-badge ${status.cls}">
@@ -653,7 +671,7 @@ const ADS = (() => {
                 <td>${esc(r.school_year || '—')}</td>
                 <td>${esc(r.submitted_by || '—')}</td>
                 <td>${esc(formatDate(r.date_submitted || r.submitted_at))}</td>
-                <td class="ads-cal-table-details-cell">${r.file_name ? `<span class="ads-doc-table-file"><i class="fa-solid fa-file"></i> ${esc(r.file_name)}</span>` : '—'}</td>
+                <td>${esc(details)}</td>
                 <td class="ads-cal-table-action">
                     <i class="fa-solid fa-eye" title="Click to view &amp; preview"></i>
                 </td>
@@ -846,35 +864,31 @@ const ADS = (() => {
         return `<div class="ads-hist-trail-entries">${legendHtml}${entriesHtml}</div>`;
     }
 
-    function _onSearchInput(val) {
-        // Re-render just the content pane, not the whole body (preserves input focus)
-        const q = (val || '').toLowerCase().trim();
-        const filtered = allRecords.filter((r) => {
-            if (!q) return true;
+    function searchRecords() {
+        const q = searchQuery.toLowerCase().trim();
+        if (!q) return allRecords;
+        return allRecords.filter(r => {
             const haystack = [r.school_name, r.title, r.submitted_by, r.status, r.type, r.document_type_label, r.remarks]
                 .map((v) => String(v || '').toLowerCase()).join(' ');
             return haystack.includes(q);
         });
+    }
 
+    function _onSearchInput(val) {
+        searchQuery = val || '';
+        const filtered = searchRecords();
         const tabContent = document.getElementById('adsTabContent');
-        if (!tabContent) return;
-
-        let contentHtml;
-        if (activeTab === 'history') {
-            contentHtml = renderHistoryTabContent(filtered);
-        } else {
-            const tabDef     = STATUS_TABS.find(t => t.key === activeTab);
-            const tabRecords = filtered.filter(r => r.status === tabDef?.status);
-            contentHtml = tabRecords.length
-                ? renderTabContent(tabRecords)
-                : '<div class="all-docs-empty">No submissions in this status.</div>';
+        if (tabContent) {
+            tabContent.innerHTML = renderSubmissionStatus(filtered, STATUS_TABS.find(tab => tab.key === activeTab).status);
         }
-        tabContent.innerHTML = contentHtml;
-        bindCardEvents(document.getElementById('adsBody'));
+        const activityContent = document.getElementById('adsActivityContent');
+        if (activityContent) {
+            activityContent.innerHTML = renderActivityContent(filtered, REVIEW_ACTIVITY.find(item => item.key === activeActivity));
+        }
     }
 
     function _onTypeChange(val) {
-        // Refetch with the new type filter
+        selectedType = val;
         fetchRecords();
     }
 
@@ -883,8 +897,26 @@ const ADS = (() => {
     }
 
     function switchTab(key) {
+        if (!STATUS_TABS.some(tab => tab.key === key)) return;
         activeTab = key;
+        returnToWorkflow();
+    }
+
+    function returnToWorkflow() {
+        activeActivity = '';
         renderCards();
+        document.querySelector?.(`[data-tab="${activeTab}"]`)?.focus();
+    }
+
+    function toggleActivity(key) {
+        if (!REVIEW_ACTIVITY.some(item => item.key === key)) return;
+        if (activeActivity === key) {
+            returnToWorkflow();
+            return;
+        }
+        activeActivity = key;
+        renderCards();
+        document.getElementById('adsActivityViewTitle')?.focus();
     }
 
     function bindCardEvents(body) {
@@ -935,18 +967,19 @@ const ADS = (() => {
                 const id     = Number(btn.dataset.id || 0);
 
                 if (action === 'toggle-menu')        { e.stopPropagation(); toggleDownloadMenu(e, id, btn); return; }
-                if (action === 'preview-file')        { e.stopPropagation(); if (btn.dataset.isCalendar) printCalendarPreview(id); else openFilePreview(btn.dataset.filePath || '', btn.dataset.fileName || ''); return; }
+                if (action === 'preview-file')        { e.stopPropagation(); if (btn.dataset.isCalendar) openGeneratedDocument(id); else openFile(btn.dataset.filePath || ''); return; }
                 if (action === 'open-file')           { e.stopPropagation(); openFile(btn.dataset.filePath || ''); return; }
                 if (action === 'download')            { e.stopPropagation(); downloadSubmission(id, btn.dataset.type || '', btn.dataset.filePath || '', btn.dataset.format || 'pdf'); return; }
-                if (action === 'generate-indorsement'){ e.stopPropagation(); closeAllDownloadMenus(); generateIndorsementFromRecord(id); return; }
             }
 
+            if (e.target.closest('a')) return;
             const card = e.target.closest('[data-action="open-card"]');
             if (card) openCard(Number(card.dataset.id || 0));
         });
 
         body.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' && e.key !== ' ') return;
+            if (e.target.closest('a')) return;
             const card = e.target.closest('[data-action="open-card"]');
             if (!card) return;
             e.preventDefault();
@@ -959,9 +992,9 @@ const ADS = (() => {
         const type   = String(record?.type || '').toLowerCase();
         const isCal  = type === 'calendar';
         const isTf   = type === 'tuition' || type === 'no_tuition';
-        if (String(format || '').toLowerCase() === 'pdf') {
-            if (isCal) { printCalendarPreview(id); return; }
-            if (isTf)  { printTuitionPreview(id); return; }
+        if (String(format || '').toLowerCase() === 'pdf' && (isCal || isTf)) {
+            openGeneratedDocument(id);
+            return;
         }
         const url = apiUrl(`/documents-submitted.php?action=download&id=${encodeURIComponent(id)}&format=${encodeURIComponent(format)}&preview=1`);
         const a = document.createElement('a');
@@ -1052,10 +1085,14 @@ const ADS = (() => {
             const res = await fetch(url, { credentials: 'include' });
             const ct  = res.headers.get('Content-Type') || '';
             if (ct.includes('application/json')) { const json = await res.json(); alert('Download failed: ' + (json.message || 'Unknown error')); return; }
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const encodedName = (res.headers.get('Content-Disposition') || '').match(/filename\*=UTF-8''([^;]+)/i);
             const blob    = await res.blob();
             const blobUrl = URL.createObjectURL(blob);
             const a = document.createElement('a');
-            a.href = blobUrl; a.download = String(filePath).split('/').pop().split('?')[0] || ('download.' + format); a.rel = 'noopener';
+            a.href = blobUrl;
+            a.download = encodedName ? decodeURIComponent(encodedName[1]) : String(filePath).split('/').pop().split('?')[0] || ('download.' + format);
+            a.rel = 'noopener';
             document.body.appendChild(a); a.click(); document.body.removeChild(a);
             setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
         } catch (err) { alert('Download failed: ' + err.message); }
@@ -1063,146 +1100,72 @@ const ADS = (() => {
 
     function openCard(id) { openDetailModal(id); }
 
-    function setSubmissionPdfLoading(visible, message = 'Preparing submitted calendar…') {
-        let overlay = document.getElementById('adsCalendarPdfLoading');
-        if (!visible) { overlay?.remove(); return; }
-        if (!overlay) {
-            overlay = document.createElement('div');
-            overlay.id = 'adsCalendarPdfLoading';
-            overlay.className = 'cal-pdf-loading';
-            overlay.setAttribute('role', 'status');
-            overlay.setAttribute('aria-live', 'polite');
-            overlay.innerHTML = '<div class="cal-pdf-loading-card"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><div><strong>Preparing calendar PDF</strong><span></span></div></div>';
-            document.body.appendChild(overlay);
-        }
-        const label = overlay.querySelector('span');
-        if (label) label.textContent = message;
-    }
+    async function openGeneratedDocument(id) {
+        const record = allRecords.find(entry => Number(entry.id) === Number(id));
+        if (!record) return;
 
-    async function printCalendarPreview(id) {
-        setSubmissionPdfLoading(true, 'Loading submitted calendar…');
-        const originalDocumentTitle = document.title;
+        const fileTab = window.open('about:blank', '_blank');
+        if (!fileTab) {
+            alert('Allow pop-ups for this site to open the document in a new tab.');
+            return;
+        }
+        fileTab.opener = null;
+        fileTab.document.title = typeLabel(record);
+        fileTab.document.body.textContent = 'Loading submitted document…';
+
+        const isCalendar = String(record.type || '').toLowerCase() === 'calendar';
+        const url = apiUrl(`/documents-submitted.php?action=download&id=${encodeURIComponent(id)}&format=pdf&preview=1`);
         try {
-        // New submissions carry the exact PDF produced in the school portal.
-        // Open that artifact for print/save so the SDO never re-renders it.
-        const pdfWindow = window.open('about:blank', '_blank');
-        try {
-            const pdfUrl = apiUrl(`/documents-submitted.php?action=download&id=${encodeURIComponent(id)}&format=pdf&preview=1`);
-            const pdfResponse = await fetch(pdfUrl, { credentials: 'include' });
-            const pdfType = pdfResponse.headers.get('Content-Type') || '';
-            if (pdfResponse.ok && pdfType.toLowerCase().includes('application/pdf')) {
-                if (pdfWindow) pdfWindow.location.replace(pdfUrl);
-                else window.location.assign(pdfUrl);
-                setSubmissionPdfLoading(false);
+            const response = await fetch(url, { credentials: 'include' });
+            if (fileTab.closed) return;
+            const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+            if (response.ok && contentType.includes('application/pdf')) {
+                fileTab.location.replace(new URL(url, window.location.href).href);
                 return;
             }
-        } catch (_) { /* legacy submissions continue through the HTML print view */ }
-        if (pdfWindow) {
-            try { pdfWindow.close(); } catch (_) { /* ignore a blocked/closed tab */ }
-        }
 
-        ensureCalendarPreviewStyles();
-        if (Number(detailRecordId) !== Number(id)) openDetailModal(id);
-        await loadCalendarPreviewHtml(id, { silent: true });
+            const markup = isCalendar
+                ? await loadCalendarDocument(id)
+                : _buildAdminTuitionPreview(await fetchSubmissionPayload(id), id);
+            if (fileTab.closed) return;
 
-        const sourceHost = document.getElementById('adsCalendarPreviewHost');
-        if (!sourceHost || sourceHost.dataset.loaded !== '1') { alert('Preview is not ready yet. Please try again.'); return; }
-
-        const record = allRecords.find((item) => Number(item.id) === Number(id));
-        const schoolName = String(record?.school_name || record?.title || 'School').trim();
-        const levelName = String(record?.cal_level || 'Elementary School').trim();
-        const schoolYear = String(record?.school_year || '').trim();
-        const schoolYearParts = schoolYear.split(/\s*[-–—]\s*/).filter(Boolean);
-        const syStart = schoolYearParts[0] || '20__';
-        const syEnd = schoolYearParts[1] || '20__';
-        const calendarPdfTitle = `School Calendar - ${schoolName} - ${levelName} (${syStart}-${syEnd})`;
-
-        const existingHost = document.getElementById('adsPrintHost');
-        if (existingHost) existingHost.remove();
-
-        const printHost = document.createElement('div');
-        printHost.id        = 'adsPrintHost';
-        printHost.className = 'ads-print-target';
-        printHost.innerHTML = sourceHost.innerHTML;
-        // Package-level headings sit outside each calendar's first paper.
-        // Printing them separately can create a heading-only first sheet;
-        // the cover page already identifies the level.
-        printHost.querySelectorAll('.ads-calendar-package-level > h3').forEach((heading) => heading.remove());
-        document.body.appendChild(printHost);
-
-        document.body.dataset.printing = '1';
-
-        const allPages = printHost.querySelectorAll('.doc-page');
-        allPages.forEach((p) => p.style.setProperty('display', 'block', 'important'));
-
-        const skipped = [];
-        printHost.querySelectorAll('.paper').forEach((paper) => {
-            const clone = paper.cloneNode(true);
-            const lh    = clone.querySelector('.lh');
-            if (lh) lh.remove();
-            if (!(clone.textContent || '').replace(/\s+/g, '')) {
-                paper.style.setProperty('display', 'none', 'important');
-                skipped.push(paper);
+            const doc = fileTab.document;
+            doc.title = [typeLabel(record), record.school_name || record.title].filter(Boolean).join(' - ');
+            doc.body.className = 'ads-document-tab';
+            doc.body.dataset.printing = '1';
+            const viewport = doc.createElement('meta');
+            viewport.name = 'viewport';
+            viewport.content = 'width=device-width, initial-scale=1';
+            doc.head.appendChild(viewport);
+            const stylesheet = isCalendar ? 'css/school-portal-calendar.css?v39' : 'css/school-portal-tuition.css?v1';
+            for (const path of ['css/all.min.css', stylesheet, 'css/documents-submitted.css?v40']) {
+                const link = doc.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = new URL(path, window.location.href).href;
+                doc.head.appendChild(link);
             }
-        });
 
-        const hiddenPages = [];
-        printHost.querySelectorAll('.doc-page').forEach((page) => {
-            const papers = Array.from(page.querySelectorAll('.paper'));
-            if (!papers.length || papers.every((p) => p.style.display === 'none')) {
-                page.style.setProperty('display', 'none', 'important');
-                hiddenPages.push(page);
+            const content = doc.createElement('main');
+            content.id = 'adsPrintHost';
+            content.className = 'ads-print-target';
+            content.innerHTML = markup;
+            if (isCalendar) {
+                content.querySelectorAll('.paper').forEach(paper => {
+                    const copy = paper.cloneNode(true);
+                    copy.querySelector('.lh')?.remove();
+                    if (!copy.textContent.trim()) paper.hidden = true;
+                });
+                content.querySelectorAll('.doc-page').forEach(page => {
+                    if (!page.querySelector('.paper:not([hidden])')) page.hidden = true;
+                });
             }
-        });
+            doc.body.replaceChildren(content);
 
-        setSubmissionPdfLoading(false);
-        document.title = calendarPdfTitle;
-
-        const restore = () => {
-            allPages.forEach((p) => p.style.removeProperty('display'));
-            skipped.forEach((p) => p.style.removeProperty('display'));
-            hiddenPages.forEach((p) => p.style.removeProperty('display'));
-            if (printHost.parentNode) printHost.parentNode.removeChild(printHost);
-            delete document.body.dataset.printing;
-            document.title = originalDocumentTitle;
-            window.removeEventListener('afterprint', restore);
-        };
-
-        window.addEventListener('afterprint', restore);
-        setTimeout(restore, 2000);
-        window.print();
-        } finally {
-            setSubmissionPdfLoading(false);
-        }
-    }
-
-    async function printTuitionPreview(id) {
-        setSubmissionPdfLoading(true, 'Loading submitted tuition PDF…');
-        const pdfWindow = window.open('about:blank', '_blank');
-        try {
-            const url = apiUrl(`/documents-submitted.php?action=download&id=${encodeURIComponent(id)}&format=pdf&preview=1`);
-            const response = await fetch(url, { credentials: 'include' });
-            const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
-            if (!response.ok || !contentType.includes('application/pdf')) {
-                let message = `Could not open the tuition PDF (HTTP ${response.status}).`;
-                if (contentType.includes('application/json')) {
-                    try { message = (await response.json()).message || message; } catch (_) {}
-                }
-                throw new Error(message);
-            }
-            if (pdfWindow) pdfWindow.location.replace(url);
-            else window.location.assign(url);
         } catch (err) {
-            if (pdfWindow) { try { pdfWindow.close(); } catch (_) {} }
-            alert(err.message || 'Could not open the tuition PDF.');
-        } finally {
-            setSubmissionPdfLoading(false);
+            if (!fileTab.closed) fileTab.document.body.textContent = err.message || 'Could not open the submitted document.';
         }
     }
 
-    /* ─────────────────────────────────────────────────────────────────
-       openDetailModal  —  all layout via CSS classes, zero inline styles
-    ───────────────────────────────────────────────────────────────── */
     function openDetailModal(id, preserveMsg = false) {
         const record = allRecords.find((x) => Number(x.id) === Number(id));
         if (!record) return;
@@ -1214,17 +1177,16 @@ const ADS = (() => {
         if (!overlay || !titleEl || !bodyEl) return;
 
         const m          = statusMeta(record.status);
-        const isCalendar = String(record.type || '').toLowerCase() === 'calendar';
-        const isTuition  = String(record.type || '').toLowerCase() === 'tuition';
-        const isPermit   = String(record.type || '').toLowerCase() === 'permit';
-        const canInd     = typeof openIndorsementModal === 'function';
+        const type       = String(record.type || '').toLowerCase();
+        const isCalendar = type === 'calendar';
+        const isTuition  = type === 'tuition' || type === 'no_tuition';
+        const isPermit   = type === 'permit';
+        const canHaveSupportingDocs = isCalendar || isTuition;
+        const isGenerated = canHaveSupportingDocs && !submissionFileUrl(record.file_path);
         const permitMeta = isPermit ? getPermitMeta(record) : null;
 
         // Gather batch siblings for permit applications
-        const permitBatch    = isPermit ? getBatchSiblings(record) : [record];
-        const permitBatchRep = isPermit ? batchRepresentativeRecord(permitBatch) : record;
-        // Use rep status for the dropdown seed
-        const seedStatus     = isPermit ? (permitBatchRep.status || record.status) : record.status;
+        const permitBatch = getSubmissionRecords(record);
 
         /* Header title + inline status badge */
         titleEl.innerHTML =
@@ -1239,27 +1201,12 @@ const ADS = (() => {
             ${record.cal_opening    ? `<div class="dsd-field-row"><div class="dsd-field-label">Start Date</div><div class="dsd-field-value">${esc(formatDate(record.cal_opening))}</div></div>` : ''}
             ${record.cal_closing    ? `<div class="dsd-field-row"><div class="dsd-field-label">End Date</div><div class="dsd-field-value">${esc(formatDate(record.cal_closing))}</div></div>` : ''}
             ${record.cal_days       ? `<div class="dsd-field-row"><div class="dsd-field-label">Total School Days</div><div class="dsd-field-value"><strong>${esc(record.cal_days)}</strong>${String(record.cal_days).includes('across levels') ? '' : ' days'}</div></div>` : ''}
-            <div class="dsd-section">
-                <div class="dsd-section-title"><i class="fa-solid fa-folder-open"></i> Supporting Documents</div>
-                <div id="adsCalendarSupportingDocs" class="ads-tf-supp-list">
-                    <div class="ads-tf-supp-loading"><i class="fa-solid fa-spinner fa-spin"></i>&nbsp; Loading…</div>
-                </div>
-            </div>
         ` : '';
 
-        /* Tuition-specific rows — full breakdown loads into the preview
-           panel via loadTuitionPreviewHtml(); the sidebar just shows the
-           address if we already have it from the join in actionList. */
         const tuitionRows = isTuition ? `
             ${record.baseline_review_required ? `<div class="ads-tf-baseline-review"><i class="fa-solid fa-triangle-exclamation"></i><div><strong>Baseline verification required</strong><span>No accepted schedule was on record for current SY ${esc(record.baseline_current_sy || '—')}. Verify the current fees against the school’s prior approved records before approving.</span></div></div>` : ''}
             ${record.school_address ? `<div class="dsd-field-row"><div class="dsd-field-label">Address</div><div class="dsd-field-value">${esc(record.school_address)}</div></div>` : ''}
-            <div id="adsTuitionExtraDetails"></div>
-            <div class="dsd-section ads-tf-supporting-section">
-                <div class="dsd-section-title"><i class="fa-solid fa-folder-open"></i> Supporting Documents</div>
-                <div id="adsTuitionSupportingDocs" class="ads-tf-supp-list">
-                    <div class="ads-tf-supp-loading"><i class="fa-solid fa-spinner fa-spin"></i>&nbsp; Loading…</div>
-                </div>
-            </div>
+            ${isGenerated ? `<div id="adsTuitionExtraDetails"><div class="ads-tf-supp-loading" role="status">Loading tuition details…</div></div>` : ''}
         ` : '';
 
         const permitChecklist = permitMeta && permitMeta.checklist && typeof permitMeta.checklist === 'object' ? permitMeta.checklist : null;
@@ -1280,62 +1227,7 @@ const ADS = (() => {
             </div>
         ` : '';
 
-        /* File info */
-        const rawFilePath  = String(record.file_path  || '').trim();
-        const rawFileName  = String(record.file_name  || '').trim();
-        const fileName     = rawFileName || (rawFilePath ? rawFilePath.split('/').pop().split('?')[0] : '');
-        const fileExtLower = fileExt(fileName || rawFilePath);
-        const fileUrl      = rawFilePath
-            ? (!/^https?:\/\//i.test(rawFilePath)
-                ? new URL(rawFilePath, rawFilePath.startsWith('/') ? window.location.origin : window.location.href).toString()
-                : rawFilePath)
-            : '';
-        const isInlinePdf  = !isCalendar && !isTuition && fileUrl && fileExtLower === 'pdf';
-
-        /* Build the preview region */
-        let previewRegion;
-        if (isCalendar) {
-            previewRegion = `<div id="adsCalendarPreviewHost" class="ads-calendar-preview"></div>`;
-        } else if (isTuition) {
-            previewRegion = `<div id="adsTuitionPreviewHost" class="ads-tuition-preview"></div>`;
-        } else if (isInlinePdf) {
-            previewRegion = `<div id="adsInlineFilePreview"></div>`;
-        } else if (fileUrl) {
-            previewRegion = `
-                <div class="dsd-no-preview">
-                    <i class="fa-solid fa-file"></i>
-                    <div>Preview not available for this file type.</div>
-                    <button class="dsd-no-preview-btn" onclick="ADS.openFile('${escJsSingle(rawFilePath)}')">
-                        <i class="fa-solid fa-arrow-up-right-from-square"></i> Open file
-                    </button>
-                </div>`;
-        } else {
-            previewRegion = `
-                <div class="dsd-no-preview">
-                    <i class="fa-solid fa-file-circle-question"></i>
-                    <span>No file preview available for this document.</span>
-                </div>`;
-        }
-
-        /* Permit batch file list — shown when there are multiple files in the application */
-        const permitBatchFilesHtml = (isPermit && permitBatch.length > 1) ? `
-            <div class="dsd-section ads-permit-batch-files-section">
-                <div class="dsd-section-title"><i class="fa-solid fa-paperclip"></i> Files in this Application (${permitBatch.length})</div>
-                ${permitBatch.map((br) => {
-                    const bfName = br.file_name || (br.file_path ? br.file_path.split('/').pop().split('?')[0] : 'File');
-                    const bStatus = statusMeta(br.status);
-                    const isActive = Number(br.id) === Number(record.id);
-                    return `<div class="ads-permit-batch-file-row${isActive ? ' is-active' : ''}">
-                        <i class="fa-solid fa-file-lines"></i>
-                        <span class="ads-permit-batch-file-name">${esc(bfName)}</span>
-                        <span class="ds-status-badge ${bStatus.cls}" style="font-size:10px;padding:2px 7px;">
-                            <i class="fa-solid ${bStatus.icon}"></i>${esc(br.status || 'Pending')}
-                        </span>
-                    </div>`;
-                }).join('')}
-                <p class="ads-permit-batch-note"><i class="fa-solid fa-circle-info"></i> Saving status below will update <strong>all ${permitBatch.length} files</strong> in this application.</p>
-            </div>
-        ` : '';
+        const filesHtml = renderSubmittedFiles(permitBatch, isGenerated);
         const editReqs = getEditRequests(record);
         const editReqAlertHtml = editReqs.length > 0 ? `
             <div class="dsd-section ads-edit-req-section">
@@ -1361,108 +1253,123 @@ const ADS = (() => {
         ` : '';
 
         bodyEl.innerHTML = `
-            <div class="dsd-layout preview-hidden" id="adsDetailLayout">
-
-                <!-- LEFT SIDEBAR -->
-                <div class="dsd-sidebar">
-                    ${permitBatchFilesHtml}
-                    ${editReqAlertHtml}
-                    <div class="dsd-section">
-                        <div class="dsd-section-title"><i class="fa-solid fa-circle-info"></i> Details</div>
-                        <div class="dsd-field-row"><div class="dsd-field-label">Type</div><div class="dsd-field-value">${esc(typeLabel(record))}</div></div>
-                        <div class="dsd-field-row"><div class="dsd-field-label">School</div><div class="dsd-field-value">${esc(record.school_name || '—')}</div></div>
-                        <div class="dsd-field-row"><div class="dsd-field-label">School Year</div><div class="dsd-field-value">${esc(record.school_year || '—')}</div></div>
-                        <div class="dsd-field-row"><div class="dsd-field-label">Submitted By</div><div class="dsd-field-value">${esc(record.submitted_by || '—')}</div></div>
-                        <div class="dsd-field-row"><div class="dsd-field-label">Date Submitted</div><div class="dsd-field-value">${esc(formatDate(record.date_submitted || record.submitted_at))}</div></div>
-                        <div class="dsd-field-row"><div class="dsd-field-label">Date Actioned</div><div class="dsd-field-value">${esc(formatDate(record.date_actioned || ''))}</div></div>
-                        ${calRows}
-                        ${tuitionRows}
+            ${filesHtml}
+            ${canHaveSupportingDocs ? `
+                <div class="dsd-section">
+                    <div class="dsd-section-title"><i class="fa-solid fa-folder-open"></i> Supporting Documents</div>
+                    <div id="adsSupportingDocuments" class="ads-tf-supp-list">
+                        <div class="ads-tf-supp-loading"><i class="fa-solid fa-spinner fa-spin"></i>&nbsp; Loading…</div>
                     </div>
-                    ${permitRows}
-
-                    <!-- Status update form removed — now in fixed footer -->
                 </div>
-
-                <!-- RIGHT PREVIEW PANEL — hidden by default -->
-                <div class="dsd-preview-panel preview-hidden" id="adsPreviewPanel">
-
-                    <!-- Preview area -->
-                    <div class="ads-preview-frame-wrap" id="adsPreviewFrameWrap">
-                        ${previewRegion}
-                    </div>
-
-                </div>
+            ` : ''}
+            ${editReqAlertHtml}
+            <div class="dsd-section">
+                <div class="dsd-section-title"><i class="fa-solid fa-circle-info"></i> Details</div>
+                <div class="dsd-field-row"><div class="dsd-field-label">Type</div><div class="dsd-field-value">${esc(typeLabel(record))}</div></div>
+                <div class="dsd-field-row"><div class="dsd-field-label">School</div><div class="dsd-field-value">${esc(record.school_name || '-')}</div></div>
+                <div class="dsd-field-row"><div class="dsd-field-label">School Year</div><div class="dsd-field-value">${esc(record.school_year || '-')}</div></div>
+                <div class="dsd-field-row"><div class="dsd-field-label">Submitted By</div><div class="dsd-field-value">${esc(record.submitted_by || '-')}</div></div>
+                <div class="dsd-field-row"><div class="dsd-field-label">Date Submitted</div><div class="dsd-field-value">${esc(formatDate(record.date_submitted || record.submitted_at))}</div></div>
+                <div class="dsd-field-row"><div class="dsd-field-label">Date Actioned</div><div class="dsd-field-value">${esc(formatDate(record.date_actioned || ''))}</div></div>
+                ${normalizeWorkflowStatus(record.status) === RETURN_FOR_CORRECTION && record.remarks ? `<div class="dsd-field-row"><div class="dsd-field-label">Reason for return</div><div class="dsd-field-value dsd-correction-note">${esc(record.remarks)}</div></div>` : ''}
+                ${calRows}
+                ${tuitionRows}
             </div>
+            ${permitRows}
         `;
+        bodyEl.scrollTop = 0;
 
-        /* Populate modal header action buttons */
-        const headActions = document.getElementById('adsModalHeadActions');
-        if (headActions) {
-            headActions.innerHTML = `
-                <button class="dsd-btn-toggle-preview" id="adsTogglePreviewBtn" onclick="ADS.toggleDetailPreview()">
-                    <i class="fa-solid fa-eye" id="adsTogglePreviewIcon"></i>
-                    <span id="adsTogglePreviewLabel">Show Preview</span>
-                </button>
-                ${canInd ? `
-                <button class="dsd-btn-indorsement" onclick="ADS.generateIndorsementFromRecord(${Number(id)})">
-                    <i class="fa-solid fa-file-signature"></i> Generate Indorsement
-                </button>` : ''}
-                ${isCalendar ? `
-                <button class="dsd-btn-print" onclick="ADS.printCalendarPreview(${Number(id)})">
-                    <i class="fa-solid fa-print"></i> Print / PDF
-                </button>` : ''}
-                ${isTuition ? `
-                <button class="dsd-btn-print" onclick="ADS.printTuitionPreview(${Number(id)})">
-                    <i class="fa-solid fa-file-pdf"></i> Print / PDF
-                </button>` : ''}
-            `;
+        renderSavedIndorsementButton(record);
+
+        if (!preserveMsg) setStatusMessage(document.getElementById('adsDetailMsg'));
+        renderDetailStatusActions(permitBatch);
+
+        if (canHaveSupportingDocs) {
+            loadSupportingDocuments(id, bodyEl.querySelector('#adsSupportingDocuments'));
         }
-
-        /* Restore form values */
-        const statusEl  = document.getElementById('adsDetailStatus');
-        const saveStatusBtn = document.getElementById('adsDetailSaveBtn');
-        const remarksEl = document.getElementById('adsDetailRemarks');
-        const msgEl     = document.getElementById('adsDetailMsg');
-        if (statusEl) {
-            populateStatusOptions(statusEl, { ...record, status: seedStatus }, isPermit ? permitBatch : null);
-        }
-        if (saveStatusBtn) saveStatusBtn.disabled = !!record.edit_request_pending;
-        if (remarksEl) remarksEl.value = record.remarks || '';
-        if (msgEl && !preserveMsg) { msgEl.className = 'dsf-msg'; msgEl.textContent = ''; }
-
-        if (isCalendar)  { loadCalendarPreviewHtml(id); loadCalendarSupportingDocsList(id); }
-        if (isTuition)   { loadTuitionPreviewHtml(id); loadTuitionSupportingDocsList(id); }
-        if (isInlinePdf) loadInlineFilePreview(fileUrl, fileName, rawFilePath);
+        if (isTuition && isGenerated) loadTuitionDetails(id, bodyEl.querySelector('#adsTuitionExtraDetails'));
 
         overlay.classList.add('open');
-        document.querySelector('.dsd-modal')?.classList.remove('preview-open');
         document.body.style.overflow = 'hidden';
     }
 
-    function generateIndorsementFromRecord(id) {
-        const record = allRecords.find((x) => Number(x.id) === Number(id));
-        if (!record) return;
-        if (typeof openIndorsementModal !== 'function') { alert('Indorsement generator is not loaded on this page.'); return; }
+    function renderSubmittedFiles(records, isGenerated) {
+        const isBatch = records.length > 1;
+        const rows = records.map(record => {
+            const url = submissionFileUrl(record.file_path);
+            const name = record.file_name || (url && new URL(url).pathname.split('/').pop()) || typeLabel(record);
+            const status = statusMeta(record.status);
+            const label = `<i class="fa-solid fa-file-lines" aria-hidden="true"></i>
+                <span class="ads-submission-file-name" title="${esc(name)}">${esc(name)}</span>
+                ${isBatch ? `<span class="ds-status-badge ${status.cls}"><i class="fa-solid ${status.icon}" aria-hidden="true"></i>${esc(record.status || 'Pending')}</span>` : ''}`;
+            const newTabIcon = '<i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>';
+            const title = `title="${esc(name)} (opens in a new tab)"`;
+            if (url) return `<a class="ads-submission-file-row" href="${esc(url)}" target="_blank" rel="noopener" ${title}>${label}${newTabIcon}</a>`;
+            if (isGenerated) return `<button type="button" class="ads-submission-file-row" onclick="ADS.openGeneratedDocument(${Number(record.id)})" ${title}>${label}${newTabIcon}</button>`;
+            return `<div class="ads-submission-file-row">${label}<span>File unavailable</span></div>`;
+        }).join('');
 
-        const overlay = document.getElementById('adsDetailOverlay');
-        if (overlay) overlay.classList.remove('open');
-        document.body.style.overflow = '';
-        detailRecordId = null;
+        return `<div class="dsd-section ads-submission-files-section">
+            <div class="dsd-section-title"><i class="fa-solid fa-paperclip"></i> ${isBatch ? `Files in this Application (${records.length})` : 'Submitted Document'}</div>
+            ${rows}
+            ${isBatch ? `<p class="ads-permit-batch-note"><i class="fa-solid fa-circle-info"></i><span>Status changes apply to <strong>all ${records.length} files</strong> in this application.</span></p>` : ''}
+        </div>`;
+    }
 
-        const typeMap  = { calendar: 'school_calendar', tuition: 'tuition_increase', permit: 'school_permit' };
-        const prefill  = {
-            schoolName: record.school_name || record.title || '',
-            address:    record.school_address || '',
-            sy:         record.school_year    || '',
-            totalDays:  record.cal_days       || '',
-            startDate:  record.cal_opening    || '',
-            endDate:    record.cal_closing    || '',
-            level:      record.cal_level      || '',
-            checklistType: typeMap[String(record.type || '').toLowerCase()] || 'school_calendar',
-            schoolId:        record.private_school_id || record.school_id || null,
-            privateSchoolId: record.private_school_id || null,
-        };
-        setTimeout(() => openIndorsementModal(prefill), 120);
+    async function requestIndorsements(action, id, data = {}) {
+        const response = await fetch(apiUrl('/documents-submitted.php'), {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, id, ...data }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || 'Could not load saved indorsements.');
+        return result.letters;
+    }
+
+    async function openSavedIndorsements() {
+        const id = detailRecordId;
+        const dialog = document.getElementById('adsSavedIndorsementsDialog');
+        const list = document.getElementById('adsSavedIndorsementsList');
+        if (!id || dialog.open) return;
+        list.textContent = 'Loading saved indorsements…';
+        dialog.showModal();
+
+        try {
+            const letters = await requestIndorsements('list_indorsements', id);
+            if (!dialog.open || id !== detailRecordId) return;
+            if (!letters.length) {
+                list.textContent = 'No indorsements are saved for this submission.';
+                return;
+            }
+            list.replaceChildren(...letters.map(letter => {
+                const row = document.createElement('div');
+                row.className = 'ads-indorsement-row';
+                row.innerHTML = `<div><strong>${_indOrdinal(letter.ind_number)} Indorsement</strong>
+                    <small>${esc(formatDate(letter.letter_date))}${letter.reconstructed ? ' · Recreated from submission details' : ''}</small></div>`;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'dsf-btn-save dsf-btn-cancel';
+                button.textContent = 'Edit or Download';
+                button.addEventListener('click', () => {
+                    dialog.close();
+                    openIndorsementModal({
+                        savedIndorsement: letter,
+                        onSave: fields => requestIndorsements('save_indorsement', id, { ind_number: letter.ind_number, letter: fields }),
+                        onClose: () => {
+                            if (detailRecordId !== id) return;
+                            document.body.style.overflow = 'hidden';
+                            openSavedIndorsements();
+                        },
+                    });
+                });
+                row.append(button);
+                return row;
+            }));
+        } catch (err) {
+            list.textContent = err.message || 'Could not load saved indorsements.';
+        }
     }
 
     async function approveEditRequest(id) {
@@ -1509,184 +1416,175 @@ const ADS = (() => {
         detailRecordId = null;
     }
 
-    async function saveDetailStatus() {
-        if (!detailRecordId) return;
-        const statusEl  = document.getElementById('adsDetailStatus');
-        const remarksEl = document.getElementById('adsDetailRemarks');
-        const msgEl     = document.getElementById('adsDetailMsg');
-        const saveBtn   = document.getElementById('adsDetailSaveBtn');
-        const status    = (statusEl?.value  || '').trim();
-        const remarks   = (remarksEl?.value || '').trim();
+    function advanceDetailStatus() {
+        return updateDetailStatus(document.getElementById('adsAdvanceBtn').dataset.status);
+    }
 
-        if (!status) {
-            if (msgEl) { msgEl.textContent = 'Please select a status.'; msgEl.className = 'dsf-msg error'; }
+    function openCorrectionDialog() {
+        if (statusUpdateInProgress || document.getElementById('adsReturnBtn').hidden) return;
+        const dialog = document.getElementById('adsCorrectionDialog');
+        const input = document.getElementById('adsCorrectionReason');
+        input.value = '';
+        input.setCustomValidity('');
+        setStatusMessage(document.getElementById('adsCorrectionMsg'));
+        dialog.showModal();
+    }
+
+    function cancelCorrection(event) {
+        if (statusUpdateInProgress) {
+            event?.preventDefault();
+        } else if (!event) {
+            document.getElementById('adsCorrectionDialog').close();
+        }
+    }
+
+    function submitCorrection(event) {
+        event.preventDefault();
+        const input = document.getElementById('adsCorrectionReason');
+        const reason = input.value.trim();
+        if (!reason) {
+            input.setCustomValidity('Enter a reason for returning this submission.');
+            input.reportValidity();
+            return;
+        }
+        return updateDetailStatus(RETURN_FOR_CORRECTION, reason);
+    }
+
+    async function updateDetailStatus(status, remarks) {
+        if (!detailRecordId || !status || statusUpdateInProgress) return;
+        const id = detailRecordId;
+        const record = allRecords.find(item => Number(item.id) === id);
+        if (!record) return;
+        const records = getSubmissionRecords(record);
+        const { canReturn, nextStatus } = detailStatusActions(records);
+        const isReturning = status === RETURN_FOR_CORRECTION;
+        const msg = document.getElementById('adsDetailMsg');
+        const correctionMsg = document.getElementById('adsCorrectionMsg');
+        if (isReturning ? !canReturn : status !== nextStatus) {
+            setStatusMessage(isReturning ? correctionMsg : msg, 'The submission status changed. Review the available actions.', 'error');
+            renderDetailStatusActions(records);
             return;
         }
 
-        const selectedRecord = allRecords.find((x) => Number(x.id) === Number(detailRecordId));
-        const baselineVerified = !!(selectedRecord?.baseline_review_required && status === 'Approved');
-        if (baselineVerified && !confirm(`No accepted fee schedule was on record for current SY ${selectedRecord.baseline_current_sy || '—'}. Before approving, verify the submitted current fees against the school's prior approved records. Have you completed that verification?`)) return;
+        const baselineVerified = !!(record.baseline_review_required && status === 'Approved');
+        if (baselineVerified && !confirm(`No accepted fee schedule was on record for current SY ${record.baseline_current_sy || '-'}. Before approving, verify the submitted current fees against the school's prior approved records. Have you completed that verification?`)) return;
 
-        if (saveBtn) { saveBtn.disabled = true; saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...'; }
-        if (msgEl)   { msgEl.textContent = ''; msgEl.className = 'dsf-msg'; }
+        const cancelBtn = document.getElementById('adsCorrectionCancel');
+        const submitBtn = document.getElementById('adsCorrectionSubmit');
+        const input = document.getElementById('adsCorrectionReason');
+        const isForwarding = status === 'For Endorsement';
+        const targets = isForwarding ? [record] : records.filter(item => normalizeWorkflowStatus(item.status) !== status);
+        statusUpdateInProgress = true;
+        renderDetailStatusActions(records);
+        setStatusMessage(msg);
+        if (isReturning) {
+            setStatusMessage(correctionMsg);
+            cancelBtn.disabled = submitBtn.disabled = input.readOnly = true;
+        }
 
-        // Determine which IDs to update — for permits, update the whole batch
-        const record     = allRecords.find((x) => Number(x.id) === Number(detailRecordId));
-        const isPermit   = record && String(record.type || '').toLowerCase() === 'permit';
-        const idsToUpdate = isPermit
-            ? getBatchSiblings(record).map(r => Number(r.id))
-            : [detailRecordId];
-
+        let updated = 0;
+        let error = '';
         try {
-            // Fire updates sequentially (batch could be 2-5 rows; avoid race conditions)
-            for (const id of idsToUpdate) {
+            for (const item of targets) {
                 const res  = await fetch(apiUrl('/documents-submitted.php'), {
                     method: 'POST',
                     credentials: 'include',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'update', id, status, remarks, baseline_verified: baselineVerified }),
+                    body: JSON.stringify({
+                        action: 'update', id: Number(item.id), status, remarks,
+                        expected_status: item.status, baseline_verified: baselineVerified,
+                    }),
                 });
                 const json = await res.json();
                 if (!res.ok || !json.success) throw new Error(json.message || 'Failed to update status.');
+                for (const changed of isForwarding ? records : [item]) {
+                    changed.status = status;
+                    if (isReturning) changed.remarks = remarks;
+                    if (isForwarding) changed.indorsement_count = json.indorsement_number;
+                }
+                updated++;
             }
-
-            if (msgEl) {
-                const note = idsToUpdate.length > 1 ? ` (${idsToUpdate.length} files updated)` : '';
-                msgEl.textContent = `Status updated successfully.${note}`;
-                msgEl.className = 'dsf-msg success';
-            }
-            await fetchRecords();
-            openDetailModal(detailRecordId, true);
         } catch (err) {
-            if (msgEl) { msgEl.textContent = String(err.message || 'Could not save changes.'); msgEl.className = 'dsf-msg error'; }
-        } finally {
-            if (saveBtn) { saveBtn.disabled = false; saveBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Status'; }
+            const progress = updated ? `${updated} of ${targets.length} files updated. ` : '';
+            error = progress + (err.message || 'Could not save changes.');
         }
+
+        await fetchRecords(true);
+        statusUpdateInProgress = false;
+        if (isReturning) {
+            cancelBtn.disabled = submitBtn.disabled = input.readOnly = false;
+            if (error) setStatusMessage(correctionMsg, error, 'error');
+            else document.getElementById('adsCorrectionDialog').close();
+        }
+        if (detailRecordId === id) {
+            if (!error) setStatusMessage(msg, isForwarding ? 'Submission forwarded and indorsement saved.' : `Status updated to ${status}.`, 'success');
+            else if (!isReturning) setStatusMessage(msg, error, 'error');
+        }
+        if (detailRecordId) openDetailModal(detailRecordId, true);
     }
 
-    async function loadCalendarPreviewHtml(id, opts = {}) {
-        const host     = document.getElementById('adsCalendarPreviewHost');
-        if (!host) return;
-        const silent   = !!opts.silent;
-        const targetId = String(id || '').trim();
-        if (!targetId) return;
-        if (host.dataset.calendarId === targetId && host.dataset.loaded === '1') return;
+    async function fetchSubmissionPayload(id) {
+        const url = apiUrl(`/documents-submitted.php?action=download&id=${encodeURIComponent(id)}&format=json&preview=1`);
+        const res = await fetch(url, { credentials: 'include' });
+        const payload = await res.json();
+        if (!res.ok || !payload || payload.success === false) {
+            throw new Error(payload?.message || 'Could not load the submitted document.');
+        }
+        return payload;
+    }
 
-        ensureCalendarPreviewStyles();
-        host.dataset.calendarId = targetId;
-        host.dataset.loaded     = '0';
-        host.innerHTML = `
-            <div class="dsd-loading-state">
-                <i class="fa-solid fa-spinner fa-spin" style="font-size:24px;"></i>
-                <p>Loading calendar preview…</p>
-            </div>`;
+    async function loadCalendarDocument(id) {
+        const catalogUrl = apiUrl('/documents-submitted.php?action=supporting_docs_catalog&doc_type=school_calendar&strict_doc_type=1');
+        const [documentResult, catalogResult, uploadsResult] = await Promise.allSettled([
+            fetchSubmissionPayload(id),
+            fetch(catalogUrl, { credentials: 'include' }).then(res => res.json()),
+            fetchSupportingDocuments(id),
+        ]);
+        const checklistItems = catalogResult.status === 'fulfilled' && catalogResult.value?.success
+            ? catalogResult.value.items || [] : [];
+        const checklistUploads = uploadsResult.status === 'fulfilled' ? uploadsResult.value : [];
 
+        if (documentResult.status === 'fulfilled') {
+            return _buildAdminCalendarPreview(documentResult.value, checklistItems, checklistUploads);
+        }
+
+        const record = allRecords.find(entry => Number(entry.id) === Number(id));
+        if (!record) throw documentResult.reason;
+        const [syStart, syEnd] = String(record.school_year || '').split(/\s*[-–—]\s*/);
+        const summary = {
+            form: {
+                f_school: record.school_name || record.title || '',
+                f_dept: record.cal_level || '',
+                f_sy1: syStart || '',
+                f_sy2: syEnd || '',
+                f_opening: record.cal_opening || '',
+                f_closing: record.cal_closing || '',
+                f_chk_address: record.school_address || '',
+            },
+        };
+        return `<div class="dsd-preview-notice">Limited preview. Calendar details could not be loaded.</div>
+            ${_buildAdminCalendarPreview(summary, checklistItems, checklistUploads)}`;
+    }
+
+    async function loadTuitionDetails(id, wrap) {
         try {
-            const url = apiUrl(`/documents-submitted.php?action=download&id=${encodeURIComponent(id)}&format=json&preview=1`);
-            let payload = null;
-
-            try {
-                const res = await fetch(url, { credentials: 'include' });
-                if (res.ok) {
-                    const ct = res.headers.get('Content-Type') || '';
-                    if (ct.includes('application/json')) payload = await res.json();
-                }
-            } catch (_) { /* fall through to summary fallback */ }
-
-            if (!payload || typeof payload !== 'object') {
-                const record = allRecords.find(x => Number(x.id) === Number(id));
-                if (!record) throw new Error('Record not found.');
-
-                payload = {
-                    form: {
-                        f_school:      record.school_name || record.title || '',
-                        f_dept:        record.cal_level   || 'Elementary School',
-                        f_sid:         '',
-                        f_sy1:         (record.school_year || '2026-2027').split('-')[0]?.trim() || '2026',
-                        f_sy2:         (record.school_year || '2026-2027').split('-')[1]?.trim() || '2027',
-                        f_opening:     record.cal_opening  || '',
-                        f_closing:     record.cal_closing  || '',
-                        f_chk_address: record.school_address || '',
-                    },
-                    savedMarks: {}, savedRemarks: {},
-                    legends: {
-                        holiday:  { label: 'Holiday',        color: '#dc2626', symbol: 'X',  includeInSchoolDays: false },
-                        activity: { label: 'School Activity', color: '#374151', symbol: '□',  includeInSchoolDays: true  },
-                        exam:     { label: 'Exam / Quarter',  color: '#854d0e', symbol: '△',  includeInSchoolDays: true  },
-                    },
-                };
-
-                host.innerHTML = `
-                    <div class="dsd-preview-notice">
-                        <i class="fa-solid fa-triangle-exclamation"></i>
-                        Limited preview — calendar marks not available due to a connection issue.
-                        <a href="${url}" target="_blank" rel="noopener">Open full version</a>
-                    </div>
-                    <div id="adsCalendarPreviewInner"></div>`;
-
-                const inner = document.getElementById('adsCalendarPreviewInner');
-                if (inner) {
-                    let checklistItems = [];
-                    let checklistUploads = [];
-                    const supportingBase = apiUrl('/documents-submitted.php');
-                    const [catalogResult, uploadsResult] = await Promise.allSettled([
-                        fetch(`${supportingBase}?action=supporting_docs_catalog&doc_type=school_calendar&strict_doc_type=1`, { credentials: 'include' }).then(res => res.json()),
-                        fetch(`${supportingBase}?action=list_supporting_uploads&id=${encodeURIComponent(id)}`, { credentials: 'include' }).then(res => res.json()),
-                    ]);
-                    if (catalogResult.status === 'fulfilled' && catalogResult.value?.success && Array.isArray(catalogResult.value.items)) checklistItems = catalogResult.value.items;
-                    if (uploadsResult.status === 'fulfilled' && uploadsResult.value?.success && Array.isArray(uploadsResult.value.items)) checklistUploads = uploadsResult.value.items;
-                    inner.innerHTML = _buildAdminCalendarPreview(payload, checklistItems, checklistUploads);
-                }
-                host.dataset.loaded = '1';
-                return;
-            }
-
-            let checklistItems = [];
-            let checklistUploads = [];
-            const supportingBase = apiUrl('/documents-submitted.php');
-            const [catalogResult, uploadsResult] = await Promise.allSettled([
-                fetch(`${supportingBase}?action=supporting_docs_catalog&doc_type=school_calendar&strict_doc_type=1`, { credentials: 'include' }).then(res => res.json()),
-                fetch(`${supportingBase}?action=list_supporting_uploads&id=${encodeURIComponent(id)}`, { credentials: 'include' }).then(res => res.json()),
-            ]);
-            if (catalogResult.status === 'fulfilled' && catalogResult.value?.success && Array.isArray(catalogResult.value.items)) {
-                checklistItems = catalogResult.value.items;
-            }
-            if (uploadsResult.status === 'fulfilled' && uploadsResult.value?.success && Array.isArray(uploadsResult.value.items)) {
-                checklistUploads = uploadsResult.value.items;
-            }
-            host.innerHTML = _buildAdminCalendarPreview(payload, checklistItems, checklistUploads);
-            host.dataset.loaded = '1';
-
+            const payload = await fetchSubmissionPayload(id);
+            if (wrap.isConnected) populateTuitionDetails(wrap, payload);
         } catch (err) {
-            if (!silent) {
-                host.innerHTML = `
-                    <div class="ads-fp-unsupported">
-                        <i class="fa-solid fa-circle-exclamation" style="color:#ef4444;"></i>
-                        <p>Could not load calendar preview: ${esc(err.message || 'Unknown error')}</p>
-                    </div>`;
+            if (wrap.isConnected) {
+                wrap.innerHTML = `<div class="ads-tf-supp-empty" role="status">${esc(err.message || 'Could not load tuition details.')}</div>`;
             }
         }
     }
 
-    /* _populateTuitionSidebarDetails — fills the left "Details" panel with
-       the official-form identifying fields (Division, School ID, Gov.
-       Recognition No., School Year Current/Proposed, Principal, Contact
-       No., Fee Increase status) once the linked tuition document loads.
-       These used to be duplicated inside the document preview itself; the
-       preview now mirrors the school portal's actual builder output 1:1
-       (which only repeats Name of School / Location per page), so this is
-       their one home — the admin-facing sidebar. */
-    function _populateTuitionSidebarDetails(payload, id) {
-        const wrap = document.getElementById('adsTuitionExtraDetails');
-        if (!wrap) return;
-
+    function populateTuitionDetails(wrap, payload) {
         const form = (payload.form && typeof payload.form === 'object') ? payload.form : {};
         const isIncrease = String(payload.mode || 'increase') !== 'no_increase';
-        const pct = Number(form.increase_pct || 0);
+        const feeSummary = tuitionFeeSummary(isIncrease ? 'increase' : 'no_increase', form.increase_pct);
 
         const modeBadge = isIncrease
-            ? `<span class="ads-tf-mode-badge ads-tf-mode-increase"><i class="fa-solid fa-arrow-trend-up"></i> Fee Increase (${esc(String(pct))}%)</span>`
-            : `<span class="ads-tf-mode-badge ads-tf-mode-retain"><i class="fa-solid fa-lock"></i> Retaining Existing Fees</span>`;
+            ? `<span class="ads-tf-mode-badge ads-tf-mode-increase"><i class="fa-solid fa-arrow-trend-up"></i> ${esc(feeSummary)}</span>`
+            : `<span class="ads-tf-mode-badge ads-tf-mode-retain"><i class="fa-solid fa-lock"></i> ${esc(feeSummary)}</span>`;
 
         const rows = [
             ['Division', form.division],
@@ -1724,151 +1622,44 @@ const ADS = (() => {
         return `${(n / (1024 * 1024)).toFixed(1)} MB`;
     }
 
-    function _renderTuitionSupportingDocsList(id, items) {
-        const host = document.getElementById('adsTuitionSupportingDocs');
-        if (!host) return;
-
-        if (!items || !items.length) {
-            host.innerHTML = `<div class="ads-tf-supp-empty">No supporting documents were uploaded with this submission.</div>`;
-            return;
+    async function fetchSupportingDocuments(id) {
+        const url = apiUrl(`/documents-submitted.php?action=list_supporting_uploads&id=${encodeURIComponent(id)}`);
+        const res = await fetch(url, { credentials: 'include' });
+        const payload = await res.json();
+        if (!res.ok || !payload?.success) {
+            throw new Error(payload?.message || 'Could not load supporting documents.');
         }
-
-        host.innerHTML = items.map(doc => `
-            <div class="ads-tf-supp-item">
-                <div class="ads-tf-supp-main">
-                    <i class="fa-solid ${esc(doc.icon || 'fa-file')}"></i>
-                    <div class="ads-tf-supp-text">
-                        <span class="ads-tf-supp-label">${esc(doc.label || doc.slug)}</span>
-                        <span class="ads-tf-supp-filename">${esc(doc.original_filename || '')}${doc.file_size ? ` · ${esc(_formatUploadSize(doc.file_size))}` : ''}</span>
-                    </div>
-                </div>
-                <button type="button" class="ads-tf-supp-view-btn" onclick="ADS.openSupportingUpload(${Number(id)}, '${escJsSingle(doc.slug)}')">
-                    <i class="fa-solid fa-eye"></i> View
-                </button>
-            </div>
-        `).join('');
+        return Array.isArray(payload.items) ? payload.items : [];
     }
 
-    async function loadTuitionSupportingDocsList(id) {
-        const host = document.getElementById('adsTuitionSupportingDocs');
-        if (!host) return;
+    async function loadSupportingDocuments(id, host) {
         try {
-            const url = apiUrl(`/documents-submitted.php?action=list_supporting_uploads&id=${encodeURIComponent(id)}`);
-            const res = await fetch(url, { credentials: 'include' });
-            const payload = await res.json();
-            if (!payload || payload.success === false) {
-                throw new Error(payload?.message || 'Could not load supporting documents.');
+            const items = await fetchSupportingDocuments(id);
+            if (!host.isConnected) return;
+
+            if (!items.length) {
+                host.innerHTML = '<div class="ads-tf-supp-empty">No supporting documents were uploaded with this submission.</div>';
+                return;
             }
-            _renderTuitionSupportingDocsList(id, payload.items || []);
+
+            host.innerHTML = items.map(doc => {
+                const label = doc.label || doc.slug;
+                const url = apiUrl(`/documents-submitted.php?action=download_supporting_upload&id=${encodeURIComponent(id)}&slug=${encodeURIComponent(doc.slug)}`);
+                return `<div class="ads-tf-supp-item">
+                    <div class="ads-tf-supp-main">
+                        <i class="fa-solid ${esc(doc.icon || 'fa-file')}" aria-hidden="true"></i>
+                        <div class="ads-tf-supp-text">
+                            <span class="ads-tf-supp-label">${esc(label)}</span>
+                            <span class="ads-tf-supp-filename">${esc(doc.original_filename || '')}${doc.file_size ? ` · ${esc(_formatUploadSize(doc.file_size))}` : ''}</span>
+                        </div>
+                    </div>
+                    <a class="ads-tf-supp-view-btn" href="${esc(url)}" target="_blank" rel="noopener" aria-label="Open ${esc(label)} in a new tab">
+                        <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Open file
+                    </a>
+                </div>`;
+            }).join('');
         } catch (err) {
             host.innerHTML = `<div class="ads-tf-supp-empty">Could not load supporting documents: ${esc(err.message || 'Unknown error')}</div>`;
-        }
-    }
-
-    function _renderCalendarSupportingDocsList(id, items) {
-        const host = document.getElementById('adsCalendarSupportingDocs');
-        if (!host) return;
-
-        if (!items || !items.length) {
-            host.innerHTML = `<div class="ads-tf-supp-empty">No supporting documents were uploaded with this submission.</div>`;
-            return;
-        }
-
-        host.innerHTML = items.map(doc => `
-            <div class="ads-tf-supp-item">
-                <div class="ads-tf-supp-main">
-                    <i class="fa-solid ${esc(doc.icon || 'fa-file')}"></i>
-                    <div class="ads-tf-supp-text">
-                        <span class="ads-tf-supp-label">${esc(doc.label || doc.slug)}</span>
-                        <span class="ads-tf-supp-filename">${esc(doc.original_filename || '')}${doc.file_size ? ` · ${esc(_formatUploadSize(doc.file_size))}` : ''}</span>
-                    </div>
-                </div>
-                <button type="button" class="ads-tf-supp-view-btn" onclick="ADS.openSupportingUpload(${Number(id)}, '${escJsSingle(doc.slug)}')">
-                    <i class="fa-solid fa-eye"></i> View
-                </button>
-            </div>
-        `).join('');
-    }
-
-    async function loadCalendarSupportingDocsList(id) {
-        const host = document.getElementById('adsCalendarSupportingDocs');
-        if (!host) return;
-        try {
-            const url = apiUrl(`/documents-submitted.php?action=list_supporting_uploads&id=${encodeURIComponent(id)}`);
-            const res = await fetch(url, { credentials: 'include' });
-            const payload = await res.json();
-            if (!payload || payload.success === false) {
-                throw new Error(payload?.message || 'Could not load supporting documents.');
-            }
-            _renderCalendarSupportingDocsList(id, payload.items || []);
-        } catch (err) {
-            host.innerHTML = `<div class="ads-tf-supp-empty">Could not load supporting documents: ${esc(err.message || 'Unknown error')}</div>`;
-        }
-    }
-
-    function openSupportingUpload(id, slug) {
-        if (!id || !slug) return;
-        const url = apiUrl(`/documents-submitted.php?action=download_supporting_upload&id=${encodeURIComponent(id)}&slug=${encodeURIComponent(slug)}`);
-        window.open(url, '_blank', 'noopener');
-    }
-
-    async function loadTuitionPreviewHtml(id, opts = {}) {
-        const host     = document.getElementById('adsTuitionPreviewHost');
-        if (!host) return;
-        const silent   = !!opts.silent;
-        const targetId = String(id || '').trim();
-        if (!targetId) return;
-        if (host.dataset.tuitionId === targetId && host.dataset.loaded === '1') return;
-
-        ensureTuitionPreviewStyles();
-        host.dataset.tuitionId = targetId;
-        host.dataset.loaded    = '0';
-        host.innerHTML = `
-            <div class="dsd-loading-state">
-                <i class="fa-solid fa-spinner fa-spin" style="font-size:24px;"></i>
-                <p>Loading tuition fee preview…</p>
-            </div>`;
-
-        try {
-            const url = apiUrl(`/documents-submitted.php?action=download&id=${encodeURIComponent(id)}&format=json&preview=1`);
-            const res = await fetch(url, { credentials: 'include' });
-            const ct  = res.headers.get('Content-Type') || '';
-
-            if (!res.ok || !ct.includes('application/json')) {
-                throw new Error('Tuition fee document not found for this submission.');
-            }
-
-            const payload = await res.json();
-            if (!payload || typeof payload !== 'object' || payload.success === false) {
-                throw new Error(payload?.message || 'Tuition fee document not found for this submission.');
-            }
-
-            host.innerHTML = _buildAdminTuitionPreview(payload, id);
-            host.dataset.loaded = '1';
-            _populateTuitionSidebarDetails(payload, id);
-
-        } catch (err) {
-            // Fallback: render whatever summary fields actionList already gave us
-            // (school name/address) so the preview isn't completely empty even
-            // when the linked school_tuition_documents row can't be resolved.
-            const record = allRecords.find(x => Number(x.id) === Number(id));
-            if (!silent && record) {
-                host.innerHTML = `
-                    <div class="dsd-preview-notice">
-                        <i class="fa-solid fa-triangle-exclamation"></i>
-                        Limited preview — fee breakdown not available: ${esc(err.message || 'Unknown error')}
-                    </div>
-                    <div class="dsd-section">
-                        <div class="dsd-field-row"><div class="dsd-field-label">School</div><div class="dsd-field-value">${esc(record.school_name || record.title || '—')}</div></div>
-                        <div class="dsd-field-row"><div class="dsd-field-label">School Year</div><div class="dsd-field-value">${esc(record.school_year || '—')}</div></div>
-                    </div>`;
-            } else if (!silent) {
-                host.innerHTML = `
-                    <div class="ads-fp-unsupported">
-                        <i class="fa-solid fa-circle-exclamation" style="color:#ef4444;"></i>
-                        <p>Could not load tuition fee preview: ${esc(err.message || 'Unknown error')}</p>
-                    </div>`;
-            }
         }
     }
 
@@ -1925,8 +1716,7 @@ const ADS = (() => {
 
     /* Official DepEd letterhead block — identical markup/classes to the
        .tf-official-header used in school-portal-tuition.html, so it picks
-       up the real form styling from the stylesheet loaded by
-       ensureTuitionPreviewStyles(). */
+       up the form styling from school-portal-tuition.css. */
     function _tfOfficialHeader() {
         return `
             <table class="tf-official-header">
@@ -2000,7 +1790,7 @@ const ADS = (() => {
        admins reviewing a fee-increase request can see the delta at a
        glance) instead of a flat label/value details list. Reuses the same
        .paper / .tf-official-header / .tf-bd-* classes as the school's own
-       builder preview (loaded via ensureTuitionPreviewStyles()) so it's a
+       builder preview so it's a
        faithful, consistent rendering of the same document. */
     /* ── Comparative Schedule row math ──────────────────────────────────
        Given a level's bucketed rows (1=tuition, 2=misc, 3=other) and the
@@ -2266,7 +2056,7 @@ const ADS = (() => {
        admins reviewing a fee-increase request can see the delta at a
        glance) instead of a flat label/value details list. Reuses the same
        .paper / .tf-official-header / .tf-bd-* classes as the school's own
-       builder preview (loaded via ensureTuitionPreviewStyles()) so it's a
+       builder preview so it's a
        faithful, consistent rendering of the same document.
        Page order mirrors the builder/Word export exactly: Breakdown of
        Fees (one page per level, SHS gets its own two-column Grade 11/12
@@ -3627,157 +3417,9 @@ const ADS = (() => {
         `;
     }
 
-    async function loadInlineFilePreview(url, name, rawPath) {
-        const host = document.getElementById('adsInlineFilePreview');
-        if (!host) return;
-        const targetUrl = toAbsoluteUrl(url);
-
-        if (!isSameOriginUrl(targetUrl)) {
-            host.innerHTML = `<div class="ads-fp-unsupported">
-                <i class="fa-solid fa-up-right-from-square"></i>
-                <p>This file is hosted on another domain and cannot be embedded here.</p>
-                <button class="dsd-no-preview-btn" onclick="ADS.openFile('${escJsSingle(rawPath || targetUrl || url)}')">
-                    <i class="fa-solid fa-arrow-up-right-from-square"></i> Open file
-                </button>
-            </div>`;
-            return;
-        }
-
-        host.innerHTML = `<div class="ads-fp-unsupported">
-            <i class="fa-solid fa-spinner fa-spin"></i>
-            <p>Loading preview…</p>
-        </div>`;
-
-        try {
-            const res = await fetch(targetUrl, { credentials: 'include' });
-            if (!res.ok) throw new Error(`Server returned ${res.status}`);
-            const ct = res.headers.get('Content-Type') || '';
-            if (ct.includes('application/json')) { const json = await res.json(); throw new Error(json.message || 'File not available'); }
-            const blob    = await res.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            host.innerHTML = `<iframe class="ads-preview-frame" src="${esc(blobUrl)}" title="${esc(name || 'Document')}"></iframe>`;
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
-        } catch (err) {
-            host.innerHTML = `<div class="ads-fp-unsupported">
-                <i class="fa-solid fa-circle-exclamation"></i>
-                <p>Could not load PDF: ${esc(err.message || 'Unknown error')}</p>
-                <button class="dsd-no-preview-btn" onclick="ADS.openFile('${escJsSingle(rawPath || url)}')">
-                    <i class="fa-solid fa-arrow-up-right-from-square"></i> Open file
-                </button>
-            </div>`;
-        }
-    }
-
-    async function openFilePreview(path, fileName) {
-        if (!path) return;
-        const raw = String(path).trim();
-        if (!raw)  return;
-
-        const url = toAbsoluteUrl(raw);
-        const name = fileName || raw.split('/').pop().split('?')[0] || 'File';
-        const ext  = fileExt(fileName || raw);
-        const canFramePreview = isSameOriginUrl(url);
-
-        _ensurePreviewModal();
-
-        const overlay = document.getElementById('adsFilePreviewOverlay');
-        const titleEl = document.getElementById('adsFilePreviewTitle');
-        const bodyEl  = document.getElementById('adsFilePreviewBody');
-        const openBtn = document.getElementById('adsFilePreviewOpenBtn');
-
-        if (titleEl) titleEl.textContent = name;
-
-        bodyEl.innerHTML = `<div class="ads-fp-unsupported"><i class="fa-solid fa-spinner fa-spin"></i><p>Loading preview…</p></div>`;
-        overlay.classList.add('open');
-        document.body.style.overflow = 'hidden';
-
-        if (['png','jpg','jpeg','gif','webp'].includes(ext)) {
-            try {
-                const res = await fetch(url, { credentials: 'include' });
-                const blob    = await res.blob();
-                const blobUrl = URL.createObjectURL(blob);
-                bodyEl.innerHTML = `<div class="ads-fp-img-wrap"><img class="ads-fp-img" src="${esc(blobUrl)}" alt="${esc(name)}"></div>`;
-                if (openBtn) openBtn.href = blobUrl;
-                setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-            } catch (err) {
-                bodyEl.innerHTML = `<div class="ads-fp-unsupported"><i class="fa-solid fa-circle-exclamation"></i><p>Could not load image: ${esc(err.message)}</p></div>`;
-            }
-
-        } else if (ext === 'pdf') {
-            if (!canFramePreview) {
-                bodyEl.innerHTML = `<div class="ads-fp-unsupported">
-                    <i class="fa-solid fa-up-right-from-square"></i>
-                    <p>This PDF is hosted on another domain and cannot be embedded here.</p>
-                    <button class="dsd-no-preview-btn" onclick="ADS.openFile('${escJsSingle(raw)}')">
-                        <i class="fa-solid fa-arrow-up-right-from-square"></i> Open file
-                    </button>
-                </div>`;
-                if (openBtn) openBtn.href = url;
-                return;
-            }
-            try {
-                const res = await fetch(url, { credentials: 'include' });
-                if (!res.ok) throw new Error(`Server returned ${res.status}`);
-                const ct = res.headers.get('Content-Type') || '';
-                if (ct.includes('application/json')) { const json = await res.json(); throw new Error(json.message || 'File not available'); }
-                const blob    = await res.blob();
-                const blobUrl = URL.createObjectURL(blob);
-                bodyEl.innerHTML = `<iframe class="ads-fp-iframe" src="${esc(blobUrl)}" title="${esc(name)}"></iframe>`;
-                if (openBtn) openBtn.href = blobUrl;
-                setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
-            } catch (err) {
-                bodyEl.innerHTML = `<div class="ads-fp-unsupported"><i class="fa-solid fa-circle-exclamation"></i><p>Could not load PDF: ${esc(err.message)}</p></div>`;
-            }
-
-        } else if (ext === 'doc' || ext === 'docx') {
-            bodyEl.innerHTML = `<div class="ads-fp-unsupported"><i class="fa-solid fa-file-word"></i><p>Word files are opened in a new tab to match portal behavior.</p></div>`;
-            if (openBtn) openBtn.href = url;
-        } else {
-            bodyEl.innerHTML = `<div class="ads-fp-unsupported"><i class="fa-solid fa-file-circle-question"></i><p>This file type (<strong>${esc(ext || 'unknown')}</strong>) cannot be previewed.</p></div>`;
-        }
-    }
-
     function openFile(path) {
-        if (!path) return;
-        const raw = String(path).trim();
-        if (!raw) return;
-        let target = raw;
-        if (!/^https?:\/\//i.test(raw)) target = new URL(raw, raw.startsWith('/') ? window.location.origin : window.location.href).toString();
-        window.open(target, '_blank', 'noopener');
-    }
-
-    function closeFilePreview() {
-        const overlay = document.getElementById('adsFilePreviewOverlay');
-        if (!overlay) return;
-        overlay.classList.remove('open');
-        document.body.style.overflow = '';
-        const body = document.getElementById('adsFilePreviewBody');
-        if (body) body.innerHTML = '';
-        detailRecordId = null;
-    }
-
-    function toggleDetailPreview() {
-        const panel   = document.getElementById('adsPreviewPanel');
-        const layout  = document.getElementById('adsDetailLayout');
-        const icon    = document.getElementById('adsTogglePreviewIcon');
-        const label   = document.getElementById('adsTogglePreviewLabel');
-        if (!panel) return;
-
-        const isHidden = panel.classList.contains('preview-hidden');
-
-        if (isHidden) {
-            panel.classList.remove('preview-hidden');
-            layout?.classList.remove('preview-hidden');
-            layout?.closest('.dsd-modal')?.classList.add('preview-open');
-            if (icon)  { icon.classList.remove('fa-eye'); icon.classList.add('fa-eye-slash'); }
-            if (label) label.textContent = 'Hide Document Preview';
-        } else {
-            panel.classList.add('preview-hidden');
-            layout?.classList.add('preview-hidden');
-            layout?.closest('.dsd-modal')?.classList.remove('preview-open');
-            if (icon)  { icon.classList.remove('fa-eye-slash'); icon.classList.add('fa-eye'); }
-            if (label) label.textContent = 'Show Document Preview';
-        }
+        const url = submissionFileUrl(path);
+        if (url) window.open(url, '_blank', 'noopener');
     }
 
     function navigate(sectionName) {
@@ -3889,7 +3531,7 @@ const ADS = (() => {
                 closeAllDownloadMenus();
             });
             document.addEventListener('keydown', (event) => {
-                if (event.key === 'Escape') { closeAllDownloadMenus(); closeFilePreview(); }
+                if (event.key === 'Escape') closeAllDownloadMenus();
             });
 
             // Search and type filter are rendered dynamically inside renderCards;
@@ -3901,10 +3543,10 @@ const ADS = (() => {
             // from another tab or device. Background refreshes leave the current
             // list visible and only run while this page is in the foreground.
             document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible') fetchRecords(true);
+                if (document.visibilityState === 'visible' && !statusUpdateInProgress) fetchRecords(true);
             });
             window.setInterval(() => {
-                if (document.visibilityState === 'visible') fetchRecords(true);
+                if (document.visibilityState === 'visible' && !statusUpdateInProgress) fetchRecords(true);
             }, 30000);
         } finally {
             // Always hide the overlay — even if auth fails or an error is thrown.
@@ -3926,17 +3568,17 @@ const ADS = (() => {
         openCard,
         openDetailModal,
         closeDetailModal,
-        saveDetailStatus,
+        advanceDetailStatus,
+        openCorrectionDialog,
+        cancelCorrection,
+        submitCorrection,
         approveEditRequest,
         openFile,
-        openFilePreview,
-        closeFilePreview,
-        generateIndorsementFromRecord,
-        printCalendarPreview,
-        printTuitionPreview,
-        openSupportingUpload,
-        toggleDetailPreview,
+        openSavedIndorsements,
+        openGeneratedDocument,
         switchTab,
+        toggleActivity,
+        returnToWorkflow,
         _onSearchInput,
         _onTypeChange,
         _onStatusChange,

@@ -18,7 +18,6 @@ let tuitionBaselineRequestToken = 0;
 let _tuitionSubmissionBlockMessage = '';
 let saveTimer       = null;
 let pctComputeTimer = null;
-let logoDataUrl     = '';
 let _builderLocked  = false;  // true when a submitted doc is open (mirrors calendar)
 let submittedTuitionModes = [];
 let _reviewHasAnyFee = false;
@@ -551,11 +550,6 @@ function initSidebarProfile() {
     if (schoolIdInput && !schoolIdInput.value.trim() && schoolIdNo) schoolIdInput.value = schoolIdNo;
 
     applyDeptSelection(schoolLevel);
-
-    if (!logoDataUrl) {
-        const savedLogo = localStorage.getItem('edu_school_logo') || '';
-        if (savedLogo) { logoDataUrl = savedLogo; applyCalendarLogo(logoDataUrl); }
-    }
 }
 
 function applyDeptSelection(value) {
@@ -571,37 +565,6 @@ function applyDeptSelection(value) {
         deptSelect.appendChild(custom);
     }
     deptSelect.value = target;
-}
-
-function applyCalendarLogo(dataUrl) {
-    // Update the tuition logo upload area preview (tfLogoPreview/tfLogoIcon)
-    const tfPreview = $('tfLogoPreview');
-    const tfIcon    = $('tfLogoIcon');
-    const preview   = $('logoPreview');
-    const icon      = $('logoIcon');
-    if (!dataUrl) {
-        if (tfPreview) tfPreview.style.display = 'none';
-        if (tfIcon)    tfIcon.style.display    = 'block';
-        if (preview)   preview.style.display   = 'none';
-        if (icon)      icon.style.display      = 'block';
-        for (let i = 1; i <= 10; i++) {
-            const img = $('lhLogo' + i);
-            const ph  = $('lhLogoPlaceholder' + i);
-            if (img) img.style.display = 'none';
-            if (ph)  ph.style.display  = 'flex';
-        }
-        return;
-    }
-    if (tfPreview) { tfPreview.src = dataUrl; tfPreview.style.display = 'block'; }
-    if (tfIcon)    tfIcon.style.display = 'none';
-    if (preview)   { preview.src = dataUrl; preview.style.display = 'block'; }
-    if (icon)      icon.style.display = 'none';
-    for (let i = 1; i <= 10; i++) {
-        const img = $('lhLogo' + i);
-        const ph  = $('lhLogoPlaceholder' + i);
-        if (img) { img.src = dataUrl; img.style.display = 'block'; }
-        if (ph)  ph.style.display = 'none';
-    }
 }
 
 async function loadDashboard() {
@@ -2338,7 +2301,7 @@ function renderSavedTuitionDocs() {
 
     if (!filtered.length) {
         content.innerHTML = `<div class="saved-docs-empty">
-            <i class="fa-solid fa-folder-open" style="font-size:36px;color:#cbd5e1;margin-bottom:10px;"></i>
+            <i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i>
             <p>${tuitionDocsSearchTerm ? 'No documents match your search.' : 'No saved documents yet. Click <strong>Create New</strong> to get started.'}</p>
         </div>`;
         return;
@@ -2404,20 +2367,20 @@ function renderSavedTuitionDocs() {
             submitOnclick = `onclick="openTuitionBuilder(${docId}).then(()=>showTuitionSubmitDialog())"`;
         }
 
-        return `<div class="saved-doc-card sdc-enhanced">
+        return `<div class="saved-doc-card">
             <div class="sdc-header">
-                <div class="sdc-icon-wrap" style="width:44px;height:44px;border-radius:10px;background:#eff6ff;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                    <i class="fa-solid fa-file-invoice-dollar" style="font-size:20px;color:#2456a4;"></i>
+                <div class="sdc-icon-wrap">
+                    <i class="fa-solid fa-file-invoice-dollar"></i>
                 </div>
                 <div class="sdc-title-block">
                     <div class="sdc-card-focus">${escHtml(tuitionLevels)}</div>
                     <div class="sdc-card-context">
                         <span class="sdc-status-badge ${meta.css}">${meta.label}</span>
                         ${modeTag}
-                        ${proposedYear ? `<span class="tuition-year-tag">S.Y. ${escHtml(proposedYear)}</span>` : ''}
+                        ${proposedYear ? `<span class="sdc-year-tag">S.Y. ${escHtml(proposedYear)}</span>` : ''}
                     </div>
                 </div>
-                ${isDraft || isReturned ? `<button class="sdc-dots-btn sdc-trash-btn" onclick="deleteTuitionDocument(${docId})" title="Delete">
+                ${isDraft && !isReturned && !doc.workflow_status ? `<button class="sdc-dots-btn sdc-trash-btn" onclick="deleteTuitionDocument(${docId})" title="Delete">
                     <i class="fa-solid fa-trash-can"></i>
                 </button>` : ''}
             </div>
@@ -4279,45 +4242,6 @@ function pvPct(curr, prop) {
     const c = parseFloat(curr)||0, p = parseFloat(prop)||0;
     if (!c) return '—';
     return ((p-c)/c*100).toFixed(2) + '%';
-}
-
-/* Apply logo to all letterhead images */
-function tfApplyLogoToAll(src) {
-    const logoIds = [
-        'pvLogoBreakKinder','pvLogoBreakElem','pvLogoBreakJHS',
-        'pvLogoCompKinder','pvLogoCompElem','pvLogoCompJHS'
-    ];
-    const phIds = [
-        'pvLogoPhBreakKinder','pvLogoPhBreakElem','pvLogoPhBreakJHS',
-        'pvLogoPhCompKinder','pvLogoPhCompElem','pvLogoPhCompJHS'
-    ];
-    logoIds.forEach(id => {
-        const img = document.getElementById(id);
-        if (!img) return;
-        if (src) { img.src = src; img.style.display = 'block'; }
-        else       { img.style.display = 'none'; }
-    });
-    phIds.forEach(id => {
-        const ph = document.getElementById(id);
-        if (ph) ph.style.display = src ? 'none' : '';
-    });
-}
-
-/* Handle logo upload */
-function tfHandleLogo(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = e => {
-        logoDataUrl = e.target.result;
-        const preview = document.getElementById('tfLogoPreview');
-        const icon    = document.getElementById('tfLogoIcon');
-        if (preview) { preview.src = logoDataUrl; preview.style.display = 'block'; }
-        if (icon)    icon.style.display = 'none';
-        tfApplyLogoToAll(logoDataUrl);
-        applyCalendarLogo(logoDataUrl);  // Fix #10: removed unnecessary optional chaining — function is always defined
-    };
-    reader.readAsDataURL(file);
 }
 
 /* Live update — reads form → writes to every .pv-* element */

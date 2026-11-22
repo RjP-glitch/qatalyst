@@ -9,10 +9,10 @@
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link
-        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&amp;family=Syne:wght@400;600;700;800&amp;family=DM+Mono:wght@400;500&amp;family=Manrope:wght@400;500;600;700&amp;display=swap"
+        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/import-excell.css?v2">
+    <link rel="stylesheet" href="css/import-excell.css?v5">
     <link rel="stylesheet" href="css/notifications.css">
     <style>
             /* ── Scrollbar ── */
@@ -85,62 +85,7 @@
         }
         .dup-name { font-weight: 600; color: #92400e; }
         .dup-rows { font-size: 11px; color: #b45309; background: #fde68a; border-radius: 4px; padding: 1px 6px; }
-        @keyframes pulse-ring {
-          0%  { transform: scale(0.8); opacity: 0.8; }
-          100%{ transform: scale(1.8); opacity: 0; }
-        }
-        
-        .tour-btn {
-          display: inline-flex;
-          align-items: center;
-          gap: 10px;
-          background: rgba(255,255,255,0.12);
-          border: 1.5px solid rgba(255,255,255,0.35);
-          border-radius: 12px;
-          padding: 8px 16px 8px 10px;
-          color: #fff;
-          cursor: pointer;
-          font-family: inherit;
-          transition: background 0.15s, border-color 0.15s;
-        }
-        .tour-btn:hover { background: rgba(255,255,255,0.2); }
-        
-        .tour-btn-icon {
-          width: 32px; height: 32px;
-          border-radius: 50%;
-          background: rgba(255,255,255,0.2);
-          display: flex; align-items: center; justify-content: center;
-          position: relative;
-        }
-        
-        .tour-btn-pulse {
-          position: absolute;
-          inset: 0;
-          border-radius: 50%;
-          border: 1.5px solid rgba(255,255,255,0.6);
-          animation: pulse-ring 1.8s ease-out infinite;
-        }
-        
-        .tour-btn-label { font-size: 14px; font-weight: 500; }
-        .tour-btn-sub   { font-size: 11px; opacity: 0.75; }
-        
-        /* was missing — add this */
-        .tour-btn-cap {
-          display: flex;
-          flex-direction: column;
-          align-items: flex-start;
-        }
-        
-        /* rename from .tour-btn-pulse-dot */
-        .tour-btn-pulse-dot {
-          width: 6px; height: 6px;
-          border-radius: 50%;
-          background: #5eead4;
-          flex-shrink: 0;
-          margin-left: 4px;
-        }
     </style>
-    <link rel="stylesheet" href="css/manual-help-btn.css">
 </head>
 
 <body>
@@ -148,11 +93,11 @@
     <div class="main-container">
 
         <!-- ── Sidebar ── -->
-        <aside class="sidebar">
+        <aside class="sidebar" id="importerSidebar">
             <div class="logo-section">
-                <div class="logo-icon">Q</div>
+                <div class="logo-icon" aria-hidden="true">Q</div>
                 <div class="logo-text">
-                    <h1>QATALYST</h1>
+                    <span class="brand-name">QATALYST</span>
                     <p>Quality Assurance, Tracking, Analytics, Logic, and Decision Support Technology</p>
                 </div>
             </div>
@@ -250,147 +195,84 @@
         <div class="main-content">
 
             <!-- ── Page Header ── -->
-            <div class="page-header">
+            <header class="page-header">
                 <div class="page-header-left">
-                    <h1><i class="fa-solid fa-file-excel"></i> Excel Importer</h1>
-                    <p>Import → Map Columns → Compute Results → Save to Database</p>
+                    <button class="mobile-menu-btn" id="mobileMenuBtn" type="button"
+                        onclick="toggleMobileSidebar()" aria-label="Toggle navigation" aria-controls="importerSidebar" aria-expanded="false">
+                        <i class="fa-solid fa-bars" aria-hidden="true"></i>
+                    </button>
+                    <h1>Excel Importer</h1>
                 </div>
                 <div class="page-header-right">
-                    <button class="manual-help-btn" type="button" onclick="openTutorial()">
-                        <i class="fa-solid fa-circle-question"></i><span>Help</span>
+                    <button class="importer-header-action" type="button" onclick="openTutorial()"
+                        aria-label="Help" title="Help">
+                        <i class="fa-regular fa-circle-question" aria-hidden="true"></i><span>Help</span>
                     </button>
-                    <!-- Take a Tour button — replace existing plain button -->
-                    <button class="tour-btn"
-                            onclick="startGuidedTour()"
-                            title="Start the interactive guided tour">
-                        <div class="tour-btn-icon">
-                            <i class="fa-solid fa-graduation-cap"></i>
-                            <div class="tour-btn-pulse"></div>
-                        </div>
-                        <div class="tour-btn-cap">
-                            <span class="tour-btn-label">Take a Tour</span>
-                            <span class="tour-btn-sub">Interactive walkthrough</span>
-                        </div>
-                        <div class="tour-btn-pulse-dot"></div>
+                    <button class="importer-header-action" type="button" onclick="startGuidedTour()"
+                        aria-label="Take a tour" title="Take a tour">
+                        <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i><span>Take a tour</span>
                     </button>
-                    <button class="mobile-menu-btn" id="mobileMenuBtn" onclick="toggleMobileSidebar()" aria-label="Open menu"><i class="fa-solid fa-bars"></i></button>
-                    <div class="tb-file-badge" id="fileBadge" style="display:none">
-                        <span>📊</span><span id="fileNameLabel"></span>
-                    </div>
-                    <div class="header-dropdown">
-                        <button class="header-link" onclick="toggleHeaderDropdown(event)" title="More actions">
-                            <i class="fa-solid fa-ellipsis-vertical"></i>
-                        </button>
-                        <div class="header-dropdown-menu" id="headerDropdownMenu">
-                            <button class="dropdown-item" onclick="downloadJSON()">
-                                <i class="fa-solid fa-download"></i> Export JSON
-                            </button>
-                            <button class="dropdown-item" onclick="openSaveConfigModal()">
-                                <i class="fa-solid fa-bookmark"></i> Save Config
-                            </button>
-                            <div class="dropdown-divider"></div>
-                            <button class="dropdown-item dropdown-item--danger" onclick="logout()">
-                                <i class="fa-solid fa-right-from-bracket"></i> Logout
-                            </button>
-                        </div>
-                    </div>
                 </div>
-            </div>
+            </header>
 
-            <!-- ── Section Tabs ── -->
-            <div class="section-tabs">
-                <button class="tab-btn active" data-sec="columns" onclick="setSection(this)">
-                    <i class="fa-solid fa-table-columns"></i>
-                    <span>① Import &amp; Map</span>
-                </button>
-                <button class="tab-btn" data-sec="compute" onclick="setSection(this)" id="tabCompute">
-                    <i class="fa-solid fa-calculator"></i>
-                    <span>② Compute &amp; Results</span>
-                </button>
-                <button class="tab-btn" data-sec="settings" onclick="setSection(this)">
-                    <i class="fa-solid fa-gear"></i>
-                    <span>⚙ Settings</span>
-                </button>
-            </div>
+            <main class="importer-workspace">
+                <nav class="section-tabs" aria-label="Excel Importer sections">
+                    <button class="tab-btn active" type="button" data-sec="columns" onclick="setSection(this)"
+                        aria-controls="sec-columns" aria-pressed="true">
+                        <i class="fa-solid fa-table-columns" aria-hidden="true"></i><span>Import &amp; Map</span>
+                    </button>
+                    <button class="tab-btn" type="button" data-sec="compute" onclick="setSection(this)" id="tabCompute"
+                        aria-controls="sec-compute" aria-pressed="false">
+                        <i class="fa-solid fa-calculator" aria-hidden="true"></i><span>Compute &amp; Results</span>
+                    </button>
+                    <button class="tab-btn" type="button" data-sec="settings" onclick="setSection(this)"
+                        aria-controls="sec-settings" aria-pressed="false">
+                        <i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span>
+                    </button>
+                </nav>
 
-
-            <!-- ══════════════════════════════════════════════════════════
-                 CONTENT AREA
-                 ══════════════════════════════════════════════════════════ -->
             <div class="content-area">
 
                 <!-- ══ SECTION 1: COLUMN MAPPER ══════════════════════════ -->
                 <div class="section active" id="sec-columns">
 
-                    <!-- Upload + title row -->
                     <div class="mapper-header">
-                        <div>
-                            <div class="mapper-title">Column Configurator</div>
-                            <div class="mapper-sub" id="heroSub">
-                                Import an Excel file (.xlsx, .xls) or CSV to get started.
-                            </div>
+                        <div class="mapper-heading">
+                            <h2 class="mapper-title">Column mapper</h2>
+                            <p class="mapper-sub" id="heroSub" aria-live="polite"></p>
                         </div>
-                        <div>
-                            <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display:none"
-                                onchange="handleFileUpload(event)">
-                            <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">
-                                <i class="fa-solid fa-folder-open"></i> Import New File
+                        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" hidden onchange="handleFileUpload(event)">
+                        <div class="mapper-file-actions" id="mapperFileActions" hidden>
+                            <div class="tb-file-badge" id="fileBadge">
+                                <i class="fa-solid fa-file-excel" aria-hidden="true"></i><span id="fileNameLabel"></span>
+                            </div>
+                            <button class="replace-file-btn" type="button" onclick="document.getElementById('fileInput').click()">
+                                Change file
                             </button>
                         </div>
                     </div>
 
-                    <!-- ══ UPLOAD DROP ZONE ══ -->
                     <div class="upload-drop-zone" id="uploadZone">
                         <div class="upload-drop-inner">
-                            <div class="upload-drop-icon">
-                                <i class="fa-solid fa-cloud-arrow-up"></i>
-                            </div>
-                            <h3 class="upload-drop-title">Import Excel File</h3>
-                            <p class="upload-drop-text">
-                                Drag &amp; drop your <strong>.xlsx</strong>, <strong>.xls</strong>, or
-                                <strong>.csv</strong> file here
-                            </p>
-                            <div class="upload-drop-divider"><span>OR</span></div>
-                            <button class="btn btn-primary upload-drop-btn"
-                                onclick="document.getElementById('fileInput').click()">
-                                <i class="fa-solid fa-folder-open"></i> Browse Files
+                            <i class="fa-solid fa-file-arrow-up upload-drop-icon" aria-hidden="true"></i>
+                            <h3 class="upload-drop-title">Upload evaluation responses</h3>
+                            <p class="upload-drop-text">Drop a file here to detect its columns.</p>
+                            <button class="btn btn-primary upload-drop-btn" type="button"
+                                onclick="document.getElementById('fileInput').click()" aria-describedby="uploadFormats">
+                                Choose file
                             </button>
-                            <p class="upload-drop-hint">
-                                <i class="fa-solid fa-circle-info"></i>
-                                Supported formats: Excel (.xlsx, .xls) and CSV — columns will be auto-detected
-                            </p>
+                            <p class="upload-drop-formats" id="uploadFormats">Accepts .xlsx, .xls, and .csv</p>
                         </div>
-
-                    </div>
-
-                    <!-- ══ SAVE CONFIG MODAL ══ -->
-                    <div class="modal-overlay" id="saveConfigModal">
-                        <div class="modal-box" style="max-width:460px">
-                            <div class="modal-header">
-                                <h3><i class="fa-solid fa-bookmark"></i> Save Column Configuration</h3>
-                                <button class="modal-close" onclick="closeSaveConfigModal()">&times;</button>
-                            </div>
-                            <form id="saveConfigForm" onsubmit="submitSaveConfig(event)">
-                                <div class="modal-body">
-                                    <label class="modal-label">Configuration Name <span
-                                            style="color:#EF4444">*</span></label>
-                                    <input type="text" id="cfgName" class="modal-input"
-                                        placeholder="e.g. DM-057 Day1&2 HASIK" required maxlength="255">
-                                    <label class="modal-label" style="margin-top:12px">Description <span
-                                            style="color:#94A3B8;font-weight:400">(optional)</span></label>
-                                    <input type="text" id="cfgDesc" class="modal-input"
-                                        placeholder="e.g. 74 cols, 4 speakers per day" maxlength="500">
-                                    <div id="cfgSaveStatus" class="save-status" hidden></div>
-                                </div>
-                                <div class="modal-footer">
-                                    <button type="button" class="btn"
-                                        style="background:#F1F5F9;color:var(--ink-2);border:1px solid var(--border)"
-                                        onclick="closeSaveConfigModal()">Cancel</button>
-                                    <button type="submit" class="btn btn-primary" id="cfgSaveBtn"><i
-                                            class="fa-solid fa-bookmark"></i> Save Config</button>
-                                </div>
-                            </form>
-                        </div>
+                        <aside class="import-file-guide" aria-labelledby="importGuideTitle">
+                            <h3 id="importGuideTitle">Prepare your file</h3>
+                            <ul>
+                                <li>Put column headers in the first row.</li>
+                                <li>Use a separate worksheet for each evaluation day in a multi-day workbook.</li>
+                            </ul>
+                            <button class="import-guide-link" type="button" onclick="showSavedConfigurations()">
+                                Saved configurations <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                            </button>
+                        </aside>
                     </div>
 
                     <!-- ══ MAPPER CONTENT ══ -->
@@ -420,32 +302,27 @@
                             </button>
                         </div>
                         <div class="stats-bar stats-bar--hidden" id="statsBar">
-                            <div class="stat"><span class="stat-ic">🗂️</span>
-                                <div>
+                            <div class="stat"><div>
                                     <div class="stat-n" id="stTotal">0</div>
                                     <div class="stat-l">Total Cols</div>
                                 </div>
                             </div>
-                            <div class="stat"><span class="stat-ic" style="color:var(--blue)">📊</span>
-                                <div>
+                            <div class="stat"><div>
                                     <div class="stat-n" id="stScore" style="color:var(--blue)">0</div>
                                     <div class="stat-l">Score</div>
                                 </div>
                             </div>
-                            <div class="stat"><span class="stat-ic">ℹ️</span>
-                                <div>
+                            <div class="stat"><div>
                                     <div class="stat-n" id="stInfo" style="color:var(--slate)">0</div>
                                     <div class="stat-l">Info</div>
                                 </div>
                             </div>
-                            <div class="stat"><span class="stat-ic" style="color:var(--purple)">💬</span>
-                                <div>
+                            <div class="stat"><div>
                                     <div class="stat-n" id="stFeedback" style="color:var(--purple)">0</div>
                                     <div class="stat-l">Feedback</div>
                                 </div>
                             </div>
-                            <div class="stat"><span class="stat-ic" style="color:var(--amber)">⚠️</span>
-                                <div>
+                            <div class="stat"><div>
                                     <div class="stat-n" id="stUnset" style="color:var(--amber)">0</div>
                                     <div class="stat-l">Unset</div>
                                 </div>
@@ -453,7 +330,7 @@
                         </div>
 
                         <div class="cs-hint" id="mapperSummaryHint">
-                            <span class="cs-hint-ic">📄</span>
+                            <i class="fa-regular fa-file-lines cs-hint-ic" aria-hidden="true"></i>
                             <span id="mapperSummaryText">—</span>
                         </div>
                         <div class="cat-legend stats-bar--hidden" id="catLegend"></div>
@@ -482,16 +359,16 @@
                                     <div style="font-size:.78rem;color:var(--ink-3);font-weight:600;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
                                         id="epName"></div>
                                 </div>
-                                <button class="ep-close" onclick="closeEP()">✕</button>
+                                <button class="ep-close" type="button" aria-label="Close column editor" onclick="closeEP()">×</button>
                             </div>
 
                             <div class="ep-grid">
                                 <div>
                                     <span class="ep-label">Column Type</span>
                                     <div class="type-tgl">
-                                        <button class="tt" id="ttScore" onclick="setType('score')">📊 Score</button>
+                                        <button class="tt" id="ttScore" onclick="setType('score')">Score</button>
                                         <button class="tt" id="ttInfo" onclick="setType('info')">ℹ️ Info</button>
-                                        <button class="tt" id="ttFb" onclick="setType('feedback')">💬 Feedback</button>
+                                        <button class="tt" id="ttFb" onclick="setType('feedback')">Feedback</button>
                                     </div>
                                     <div style="font-size:.67rem;color:var(--ink-3);margin-top:6px;line-height:1.4"
                                         id="typeDesc">Numeric ratings that will be averaged and analyzed.</div>
@@ -544,10 +421,10 @@
                             </div>
 
                             <div class="ep-actions">
-                                <button class="btn btn-primary" onclick="saveEP()">✓ Save</button>
+                                <button class="btn btn-primary" onclick="saveEP()">Save</button>
                                 <button class="btn"
                                     style="background:#F1F5F9;color:var(--ink-2);border:1px solid var(--border)"
-                                    onclick="clearEP()">✗ Clear Config</button>
+                                    onclick="clearEP()">Clear Config</button>
                                 <button class="btn btn-sm"
                                     style="background:var(--amber-lt);color:var(--amber-d);border:1px solid #FDE68A;margin-left:auto"
                                     onclick="applyToAllSame()">↻ Apply to All Similar</button>
@@ -624,7 +501,7 @@
                         <div class="summary-cards" id="summaryCards"></div>
                         <div class="table-controls">
                             <input type="text" id="searchInput" class="search-input"
-                                placeholder="🔍 Search respondents…">
+                                placeholder="Search respondents…">
                             <button class="btn-sm-outline" id="exportBtn">
                                 <i class="fa-solid fa-download"></i> Export CSV
                             </button>
@@ -652,20 +529,19 @@
 
                 <!-- ══ SECTION 3: SETTINGS ════════════════════════════════ -->
                 <div class="section" id="sec-settings">
-                    <div class="section-title"><i class="fa-solid fa-gear"></i> Settings</div>
-                    <div class="section-sub">Configure find/replace rules, respondent info, scales, sheet behavior, and
-                        backups.</div>
+                    <h2 class="section-title">Settings</h2>
+                    <div class="section-sub">Configure text-to-score rules, respondent columns, and worksheet selection. Manage score ranges and labels in <a href="main-settings.html#rating-scales">Rating Scales</a>.</div>
 
                     <!-- Accordion: Find & Replace Rules (moved here from Compute tab) -->
                     <div class="accordion-card">
-                        <button class="accordion-header" onclick="toggleAccordion(this)">
+                        <button class="accordion-header" type="button" aria-expanded="false" onclick="toggleAccordion(this)">
                             <span class="accordion-icon"><i class="fa-solid fa-repeat"></i></span>
                             <span class="accordion-label">Find &amp; Replace Rules</span>
                             <span class="accordion-hint">Text-to-number conversion applied before computing
                                 averages</span>
                             <i class="fa-solid fa-chevron-down accordion-arrow"></i>
                         </button>
-                        <div class="accordion-body">
+                        <div class="accordion-body" inert>
                             <p class="card-desc" style="margin-bottom:14px">
                                 Add rules to convert text responses (e.g. "Strongly Agree") into numbers before
                                 computing. These rules are applied automatically when you click Compute Results.
@@ -675,7 +551,7 @@
                                 <button class="btn-preset" id="presetSatisfied">+ Satisfaction Scale</button>
                                 <button class="btn-preset" id="presetFrequency">+ Frequency Scale</button>
                                 <button class="btn-preset" id="presetLikert">+ Likert 5-Point</button>
-                                <button class="btn-preset danger" id="clearRules">🗑️ Clear All</button>
+                                <button class="btn-preset danger" id="clearRules">Clear All</button>
                             </div>
                             <div class="add-rule-form">
                                 <input type="text" id="findInput" class="rule-input"
@@ -692,16 +568,16 @@
 
                     <!-- Accordion: Respondent Info -->
                     <div class="accordion-card">
-                        <button class="accordion-header" onclick="toggleAccordion(this)">
+                        <button class="accordion-header" type="button" aria-expanded="false" onclick="toggleAccordion(this)">
                             <span class="accordion-icon"><i class="fa-solid fa-user"></i></span>
                             <span class="accordion-label">Respondent Info Columns</span>
                             <span class="accordion-hint">Map column letters to metadata fields</span>
                             <i class="fa-solid fa-chevron-down accordion-arrow"></i>
                         </button>
-                        <div class="accordion-body">
+                        <div class="accordion-body" inert>
                             <div class="cfg-grid">
                                 <div class="cfg-card">
-                                    <div class="cfg-title">🪪 Identity Columns</div>
+                                    <div class="cfg-title">Identity Columns</div>
                                     <div class="cfg-sub">Primary identifier columns</div>
                                     <div class="field"><span class="field-label">Full Name Column</span><input
                                             class="field-input" id="ri_name" value="J" placeholder="e.g. J">
@@ -713,7 +589,7 @@
                                     </div>
                                 </div>
                                 <div class="cfg-card">
-                                    <div class="cfg-title">🏷️ Demographics</div>
+                                    <div class="cfg-title">Demographics</div>
                                     <div class="cfg-sub">Respondent attribute columns</div>
                                     <div class="field"><span class="field-label">Sex / Gender</span><input
                                             class="field-input" id="ri_sex" value="H" placeholder="e.g. H"></div>
@@ -728,7 +604,7 @@
                                 </div>
                             </div>
                             <div class="cfg-card" style="max-width:560px">
-                                <div class="cfg-title">🔍 Always-Excluded Keywords</div>
+                                <div class="cfg-title">Always-Excluded Keywords</div>
                                 <div class="cfg-sub">Column headers containing these words are always treated as
                                     info/non-score columns.</div>
                                 <div class="tag-wrap" id="excWrap" onclick="document.getElementById('excIn').focus()">
@@ -739,181 +615,45 @@
                         </div>
                     </div>
 
-                    <!-- Accordion: Scale & Labels -->
-                    <div class="accordion-card">
-                        <button class="accordion-header" onclick="toggleAccordion(this)">
-                            <span class="accordion-icon"><i class="fa-solid fa-sliders"></i></span>
-                            <span class="accordion-label">Scale &amp; Labels</span>
-                            <span class="accordion-hint">Score scaling &amp; result thresholds</span>
-                            <i class="fa-solid fa-chevron-down accordion-arrow"></i>
-                        </button>
-                        <div class="accordion-body">
-                            <div class="cfg-grid">
-                                <div class="cfg-card">
-                                    <div class="cfg-title">🎯 Scale Candidates</div>
-                                    <div class="cfg-sub">If detected max ≤ one of these values, that becomes the scale.
-                                    </div>
-                                    <div class="tag-wrap" id="scaleWrap"
-                                        onclick="document.getElementById('scaleIn').focus()">
-                                        <input class="tag-in" id="scaleIn" placeholder="add…" style="width:40px"
-                                            onkeydown="scaleKeydown(event)">
-                                    </div>
-                                    <div style="font-size:.67rem;color:var(--ink-3);margin-top:5px">Press Enter to add.
-                                    </div>
-                                </div>
-                                <div class="cfg-card">
-                                    <div class="cfg-title">📊 Result Thresholds</div>
-                                    <div class="cfg-sub">Minimum % of max score to reach each label.</div>
-                                    <div style="display:flex;flex-direction:column;gap:7px">
-                                        <div class="threshold-row"><span class="threshold-label">⭐
-                                                Outstanding</span><input type="number" class="threshold-input"
-                                                value="90"><span class="threshold-pct">%+</span></div>
-                                        <div class="threshold-row"><span class="threshold-label">✅ Very
-                                                Satisfactory</span><input type="number" class="threshold-input"
-                                                value="80"><span class="threshold-pct">%+</span></div>
-                                        <div class="threshold-row"><span class="threshold-label">👍
-                                                Satisfactory</span><input type="number" class="threshold-input"
-                                                value="70"><span class="threshold-pct">%+</span></div>
-                                        <div class="threshold-row ni-row"><span class="threshold-label">⚠️ Needs
-                                                Improvement</span><input type="number" class="threshold-input"
-                                                value="0"><span class="threshold-pct">%+</span></div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="cfg-card" style="max-width:560px;margin-top:12px">
-                                <div class="cfg-title">🎨 Category Colors</div>
-                                <div class="cfg-sub">Regenerate and persist category color styles (useful after category changes from Teams).</div>
-                                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
-                                    <button class="btn" style="background:#FEF3C7;color:#92400E;border:1px solid #FCD34D" onclick="resetCategoryStyles()">
-                                        <i class="fa-solid fa-palette"></i> Reset Category Colors
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Accordion: Per-Sheet Config -->
-                    <div class="accordion-card">
-                        <button class="accordion-header" onclick="toggleAccordion(this)">
-                            <span class="accordion-icon"><i class="fa-solid fa-file-lines"></i></span>
-                            <span class="accordion-label">Per-Sheet Config</span>
-                            <span class="accordion-hint">Override speaker slots per sheet</span>
-                            <i class="fa-solid fa-chevron-down accordion-arrow"></i>
-                        </button>
-                        <div class="accordion-body">
-                            <div class="cs-hint"><span class="cs-hint-ic">💡</span><span>Day 1 has <strong>74
-                                        columns</strong> (4 resource speakers: AU–BR) while Day 2 has <strong>62
-                                        columns</strong> (2 resource speakers: AU–BF).</span></div>
-                            <div class="cfg-card">
-                                <div class="cfg-title">📋 Detected Sheet Differences</div>
-                                <div class="cfg-sub">Auto-detected from your imported file.</div>
-                                <div style="display:flex;flex-direction:column;gap:8px" id="sheetDiffContainer">
-                                    <div
-                                        style="display:flex;align-items:center;gap:12px;padding:10px 14px;border:1.5px solid var(--border);border-radius:var(--r-sm);background:#F8FAFC">
-                                        <div style="font-size:1rem">📄</div>
-                                        <div style="flex:1">
-                                            <div style="font-size:.8rem;font-weight:700;color:var(--ink)">Day 1</div>
-                                            <div style="font-size:.7rem;color:var(--ink-3)">74 columns · 4 resource
-                                                speaker blocks</div>
-                                        </div>
-                                        <span class="diff-badge">41 respondents</span>
-                                    </div>
-                                    <div
-                                        style="display:flex;align-items:center;gap:12px;padding:10px 14px;border:1.5px solid #FDE68A;border-radius:var(--r-sm);background:#FFFBEB">
-                                        <div style="font-size:1rem">📄</div>
-                                        <div style="flex:1">
-                                            <div style="font-size:.8rem;font-weight:700;color:var(--ink)">Day 2 <span
-                                                    style="font-size:.65rem;background:#FEF3C7;color:#92400E;border-radius:4px;padding:1px 5px;margin-left:4px">DIFFERENT</span>
-                                            </div>
-                                            <div style="font-size:.7rem;color:var(--ink-3)">62 columns · 2 resource
-                                                speaker blocks</div>
-                                        </div>
-                                        <span class="diff-badge"
-                                            style="background:#FEF3C7;color:#92400E;border-color:#FCD34D">42
-                                            respondents</span>
-                                    </div>
-                                </div>
-                                <button class="btn btn-primary" style="margin-top:14px"
-                                    onclick="showToast('✓ Per-sheet overrides auto-generated from file','ok')">⚡
-                                    Auto-Generate Overrides</button>
-                            </div>
-                        </div>
-                    </div>
-
                     <!-- Accordion: Skip Sheets -->
                     <div class="accordion-card">
-                        <button class="accordion-header" onclick="toggleAccordion(this)">
+                        <button class="accordion-header" type="button" aria-expanded="false" onclick="toggleAccordion(this)">
                             <span class="accordion-icon"><i class="fa-solid fa-ban"></i></span>
                             <span class="accordion-label">Skip Sheets</span>
                             <span class="accordion-hint">Exclude specific sheets from processing</span>
                             <i class="fa-solid fa-chevron-down accordion-arrow"></i>
                         </button>
-                        <div class="accordion-body">
+                        <div class="accordion-body" inert>
                             <div class="cfg-card" style="max-width:480px">
                                 <div class="cfg-title">Skip List</div>
-                                <div class="cfg-sub">Type a sheet name and press Enter to add it.</div>
-                                <div class="tag-wrap" id="skipWrap" onclick="document.getElementById('skipIn').focus()">
-                                    <input class="tag-in" id="skipIn" placeholder="sheet name…" style="width:110px"
-                                        onkeydown="skipKeydown(event)">
-                                </div>
-                                <div style="margin-top:8px;font-size:.7rem;color:var(--ink-3)">Currently active sheets:
-                                    <strong style="color:var(--green)">Day 1</strong>, <strong
-                                        style="color:var(--green)">Day 2</strong>
-                                </div>
+                                <div class="cfg-sub">Enter the worksheet tab name as it appears in Excel, press Enter, then click Save Settings.</div>
+                                <div class="tag-wrap" id="skipWrap" onclick="document.getElementById('skipIn').focus()"></div>
+                                <div id="includedSheetsNote" style="margin-top:8px;font-size:.7rem;color:var(--ink-3)" hidden></div>
                             </div>
                         </div>
                     </div>
 
                     <!-- Accordion: Saved Configurations -->
                     <div class="accordion-card">
-                        <button class="accordion-header" onclick="toggleAccordion(this)">
+                        <button class="accordion-header" id="savedConfigsDisclosure" type="button" aria-expanded="false" onclick="toggleAccordion(this)">
                             <span class="accordion-icon"><i class="fa-solid fa-bookmark"></i></span>
                             <span class="accordion-label">Saved Configurations</span>
                             <span class="accordion-hint">Apply, manage, and save column mappings</span>
                             <i class="fa-solid fa-chevron-down accordion-arrow"></i>
                         </button>
-                        <div class="accordion-body">
+                        <div class="accordion-body" inert>
                             <div class="cfg-card" style="max-width:600px">
                                 <div class="cfg-title"><i class="fa-solid fa-bookmark" style="color:#3B82F6"></i> Saved
                                     Column Configurations</div>
                                 <div class="cfg-sub">Click a configuration to apply it. Save the current mapping with
                                     the button below.</div>
-                                <div class="saved-configs-list" id="savedConfigsListBackup" style="margin-top:10px">
+                                <div class="saved-configs-list" id="savedConfigsListSettings" style="margin-top:10px">
                                     <div class="saved-configs-loading"><i class="fa-solid fa-spinner fa-spin"></i>
                                         Loading...</div>
                                 </div>
                                 <button class="btn btn-primary" style="margin-top:12px" onclick="openSaveConfigModal()">
                                     <i class="fa-solid fa-bookmark"></i> Save Current Config
                                 </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Accordion: Backup / Restore -->
-                    <div class="accordion-card">
-                        <button class="accordion-header" onclick="toggleAccordion(this)">
-                            <span class="accordion-icon"><i class="fa-solid fa-file-export"></i></span>
-                            <span class="accordion-label">Backup &amp; Restore</span>
-                            <span class="accordion-hint">Export/import configuration</span>
-                            <i class="fa-solid fa-chevron-down accordion-arrow"></i>
-                        </button>
-                        <div class="accordion-body">
-                            <div class="cs-hint"><span class="cs-hint-ic">ℹ️</span><span><code
-                                        style="background:var(--blue-lt);color:var(--blue);padding:1px 5px;border-radius:4px;font-family:var(--mono);font-size:.72rem">process.php</code>
-                                    reads settings directly from the database every time it runs.</span></div>
-                            <div class="cfg-card" style="max-width:500px">
-                                <div class="cfg-title">💾 JSON Backup / Restore</div>
-                                <div class="cfg-sub">Download a snapshot or restore from a file.</div>
-                                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
-                                    <button class="btn btn-primary" onclick="downloadJSON()">↓ Download JSON
-                                        Backup</button>
-                                    <button class="btn"
-                                        style="background:#F1F5F9;color:var(--ink-2);border:1px solid var(--border)"
-                                        onclick="document.getElementById('restoreFile').click()">↑ Restore from
-                                        JSON</button>
-                                    <input type="file" id="restoreFile" accept=".json" style="display:none"
-                                        onchange="handleRestoreJSON(event)">
-                                </div>
                             </div>
                         </div>
                     </div>
@@ -943,9 +683,39 @@
 
 
             </div><!-- /content-area -->
+            </main><!-- /importer-workspace -->
         </div><!-- /main-content -->
     </div><!-- /main-container -->
 
+
+    <div class="modal-overlay" id="saveConfigModal" role="dialog" aria-modal="true" aria-labelledby="saveConfigTitle" hidden>
+        <div class="modal-box" style="max-width:460px">
+            <div class="modal-header">
+                <h3 id="saveConfigTitle">Save column configuration</h3>
+                <button class="modal-close" type="button" aria-label="Close" onclick="closeSaveConfigModal()">&times;</button>
+            </div>
+            <form id="saveConfigForm" onsubmit="submitSaveConfig(event)">
+                <div class="modal-body">
+                    <label class="modal-label" for="cfgName">Configuration name <span
+                            style="color:#EF4444">*</span></label>
+                    <input type="text" id="cfgName" class="modal-input"
+                        placeholder="e.g. DM-057 Day1&2 HASIK" required maxlength="255">
+                    <label class="modal-label" for="cfgDesc" style="margin-top:12px">Description <span
+                            style="color:#94A3B8;font-weight:400">(optional)</span></label>
+                    <input type="text" id="cfgDesc" class="modal-input"
+                        placeholder="e.g. 74 cols, 4 speakers per day" maxlength="500">
+                    <div id="cfgSaveStatus" class="save-status" hidden></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn"
+                        style="background:#F1F5F9;color:var(--ink-2);border:1px solid var(--border)"
+                        onclick="closeSaveConfigModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="cfgSaveBtn"><i
+                            class="fa-solid fa-bookmark"></i> Save Config</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- ═══════════════════════════════════════════════════════════════════
      SAVE TO DATABASE MODAL
@@ -1118,8 +888,8 @@
     <script src="js/config.js?v3"></script>
     <script src="js/permissions.js?v6"></script>
     <script src="js/notifications.js?v7"></script>
-    <script src="js/import-excell.js?v14"></script>
-    <script src="js/tutorial-modal.js?v2"></script>
+    <script src="js/import-excell.js?v16"></script>
+    <script src="js/tutorial-modal.js?v3"></script>
     <script src="js/guided-tour.js?v5"></script>
 </body>
 

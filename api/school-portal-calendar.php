@@ -1370,37 +1370,21 @@ function handleDocumentsDelete(PDO $pdo, int $userId, ?int $documentIdFromQuery,
         jsonError('Document not found or access denied.', 404);
     }
 
-    $submission = null;
+    $submissionLinks = ['file_path = :file_path'];
+    $deleteParams = [
+        ':id' => $documentId,
+        ':user_id' => $userId,
+        ':file_path' => 'school_calendar_documents:' . $documentId,
+    ];
     if (tableHasColumn($pdo, 'school_submissions', 'calendar_document_id')) {
-        $submissionStmt = $pdo->prepare(
-            "SELECT id, status, history_json
-               FROM school_submissions
-              WHERE calendar_document_id = :document_id"
-              . (tableHasColumn($pdo, 'school_submissions', 'type') ? " AND type = 'calendar'" : '') .
-            " ORDER BY id DESC LIMIT 1"
-        );
-        $submissionStmt->execute([':document_id' => $documentId]);
-        $submission = $submissionStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        $submissionLinks[] = 'calendar_document_id = :linked_document_id';
+        $deleteParams[':linked_document_id'] = $documentId;
     }
+    $submissionLinkSql = implode(' OR ', $submissionLinks);
 
-    $statusKey = normalizeSubmissionStatusKey((string)($submission['status'] ?? ''));
-    $isReturned = in_array($statusKey, [
-        'rejected', 'returned', 'returned for correction', 'returned for revision',
-        'returned_for_correction', 'returned-for-correction',
-    ], true) || in_array(normalizeSubmissionStatusKey((string)($calendarDoc['status'] ?? '')), [
-        'rejected', 'returned', 'returned for correction', 'returned for revision',
-    ], true) || strtolower((string)($calendarDoc['edit_request_status'] ?? '')) === 'approved';
-    $isDraft = normalizeSubmissionStatusKey((string)($calendarDoc['status'] ?? '')) === 'draft';
-    if ($submission && !$isReturned) {
-        jsonError('Only draft or returned calendars can be deleted.', 409);
-    }
-    if (!$submission && !$isDraft && !$isReturned) {
-        jsonError('Only draft or returned calendars can be deleted.', 409);
-    }
-
-    // Ensure an ENUM-backed status column can store the new withdrawal state before updating it.
-    if ($submission && !ensureSchoolSubmissionWithdrawnStatus($pdo)) {
-        jsonError('The submission status could not be updated to withdrawn. Please contact support before deleting this calendar.', 500);
+    if (normalizeSubmissionStatusKey((string)$calendarDoc['status']) !== 'draft'
+        || strtolower((string)$calendarDoc['edit_request_status']) === 'approved') {
+        jsonError('Only unsubmitted calendar drafts can be deleted.', 409);
     }
     // These helpers may create their tables; do that before the transaction because MySQL DDL commits implicitly.
     try { ensureSupportingUploadsTable($pdo); } catch (Throwable $e) {
@@ -1415,45 +1399,20 @@ function handleDocumentsDelete(PDO $pdo, int $userId, ?int $documentIdFromQuery,
     try {
         $pdo->beginTransaction();
 
-        if ($submission) {
-            $history = json_decode((string)($submission['history_json'] ?? '[]'), true);
-            if (!is_array($history)) $history = [];
-            $schoolName = 'School user';
-            try {
-                $nameStmt = $pdo->prepare('SELECT full_name FROM users WHERE id = :id LIMIT 1');
-                $nameStmt->execute([':id' => $userId]);
-                $schoolName = trim((string)($nameStmt->fetchColumn() ?: 'School user'));
-            } catch (Throwable $ignored) {}
-
-            $history[] = [
-                'event' => 'withdrawn',
-                'status' => 'Withdrawn by School',
-                'by' => $schoolName,
-                'created_at' => date('Y-m-d H:i:s'),
-                'note' => 'The school withdrew this returned calendar by deleting it.',
-            ];
-            $set = ['status = :status'];
-            $params = [':status' => 'withdrawn', ':id' => (int)$submission['id']];
-            if (tableHasColumn($pdo, 'school_submissions', 'history_json')) {
-                $set[] = 'history_json = :history_json';
-                $params[':history_json'] = json_encode($history, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            }
-            if (tableHasColumn($pdo, 'school_submissions', 'remarks')) {
-                $set[] = 'remarks = :remarks';
-                $params[':remarks'] = 'Withdrawn by school after return for correction.';
-            }
-            if (tableHasColumn($pdo, 'school_submissions', 'updated_at')) $set[] = 'updated_at = NOW()';
-            $pdo->prepare('UPDATE school_submissions SET ' . implode(', ', $set) . ' WHERE id = :id')->execute($params);
-        }
-
-        // Keep the SDO submission and its history, while removing the builder record.
         $delete = $pdo->prepare(
             "DELETE FROM school_calendar_documents
              WHERE id = :id AND user_id = :user_id
-             LIMIT 1"
+               AND status = 'draft' AND COALESCE(edit_request_status, '') <> 'approved'
+               AND NOT EXISTS (
+                   SELECT 1 FROM school_submissions
+                   WHERE type = 'calendar' AND ({$submissionLinkSql})
+               )"
         );
-        $delete->execute([':id' => $documentId, ':user_id' => $userId]);
-        if ($delete->rowCount() === 0) throw new RuntimeException('Calendar document disappeared during deletion.');
+        $delete->execute($deleteParams);
+        if ($delete->rowCount() === 0) {
+            $pdo->rollBack();
+            jsonError('Only unsubmitted calendar drafts can be deleted.', 409);
+        }
 
         // Remove supporting-upload metadata/files associated with this calendar.
         try {
@@ -1491,32 +1450,7 @@ function handleDocumentsDelete(PDO $pdo, int $userId, ?int $documentIdFromQuery,
         if (is_file($path)) @unlink($path);
     }
 
-    jsonSuccess(['document_id' => $documentId], $submission
-        ? 'Calendar withdrawn and deleted. The SDO history was retained.'
-        : 'Calendar document deleted successfully.');
-}
-
-function ensureSchoolSubmissionWithdrawnStatus(PDO $pdo): bool
-{
-    try {
-        $stmt = $pdo->query("SHOW COLUMNS FROM `school_submissions` LIKE 'status'");
-        $column = $stmt ? $stmt->fetch(PDO::FETCH_ASSOC) : false;
-        $type = (string)($column['Type'] ?? '');
-        if (!preg_match('/^enum\((.*)\)$/i', $type, $match)) return true;
-
-        $values = str_getcsv($match[1], ',', "'");
-        if (in_array('withdrawn', array_map('strtolower', $values), true)) return true;
-        $values[] = 'withdrawn';
-        $enum = implode(',', array_map(static fn($value) => $pdo->quote((string)$value), $values));
-        $nullSql = strtoupper((string)($column['Null'] ?? 'NO')) === 'YES' ? 'NULL' : 'NOT NULL';
-        $default = $column['Default'] ?? null;
-        $defaultSql = $default === null ? '' : ' DEFAULT ' . $pdo->quote((string)$default);
-        $pdo->exec("ALTER TABLE `school_submissions` MODIFY `status` ENUM({$enum}) {$nullSql}{$defaultSql}");
-        return true;
-    } catch (Throwable $e) {
-        error_log('Could not extend school_submissions.status for withdrawals: ' . $e->getMessage());
-        return false;
-    }
+    jsonSuccess(['document_id' => $documentId], 'Calendar document deleted successfully.');
 }
 
 function handleSave(PDO $pdo, array $user, array $jsonBody, bool $hasActiveTabCol): void

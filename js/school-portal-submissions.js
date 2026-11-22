@@ -30,6 +30,12 @@ function formatDate(d) {
     return new Date(d).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+function escapeText(value) {
+    const element = document.createElement('span');
+    element.textContent = value;
+    return element.innerHTML;
+}
+
 function buildSchoolAddress(street, barangay, city) {
     return [street, barangay, city].filter(part => part && String(part).trim() !== '').join(', ');
 }
@@ -83,6 +89,9 @@ function normalizeSubmissionStatus(status) {
     const value = String(status || '').trim().toLowerCase();
     if (value === 'pending review') return 'pending';
     if (value === 'under review')   return 'review';
+    if (['rejected', 'returned', 'returned for correction', 'returned for revision'].includes(value.replace(/[_-]/g, ' '))) {
+        return 'returned for correction';
+    }
     return value;
 }
 
@@ -91,7 +100,7 @@ function getStatusBadge(status) {
     const map = {
         pending:  '<span class="status-badge badge-pending">Pending</span>',
         approved: '<span class="status-badge badge-approved">Approved</span>',
-        rejected: '<span class="status-badge badge-rejected">Rejected</span>',
+        'returned for correction': '<span class="status-badge badge-rejected">Returned for Correction</span>',
         endorsed: '<span class="status-badge badge-endorsed">Endorsed</span>',
         review:   '<span class="status-badge badge-review">Under Review</span>',
     };
@@ -120,7 +129,7 @@ function getIndTrack(count) {
  *  - everything else → normal delete
  */
 function renderSubRow(sub) {
-    const status = String(sub.status || '').toLowerCase().trim();
+    const status = normalizeSubmissionStatus(sub.status);
 
     const isCalendar = sub.type === 'calendar';
     const isTuition  = sub.type === 'tuition' || sub.type === 'no_tuition';
@@ -179,7 +188,8 @@ function renderSubRow(sub) {
             <i class="fa-solid fa-trash"></i>
         </button>`;
     } else {
-        const lockTitle = isCalendar  ? 'Calendar submissions are managed from the Calendar Builder page.'
+        const lockTitle = isReturned ? 'Returned submissions must be corrected and resubmitted.'
+            : isCalendar ? 'Calendar submissions are managed from the Calendar Builder page.'
             : isTuition  ? 'Tuition fee submissions are managed from the Tuition Fee Builder page.'
             : isApproved ? 'Cannot delete an approved submission.'
             : 'This submission has already been reviewed and cannot be deleted.';
@@ -194,7 +204,7 @@ function renderSubRow(sub) {
     let downloadBtn = '';
     if (isPermit && sub.file_path) {
         downloadBtn = `<a class="btn btn-outline" style="padding:4px 10px;font-size:11px;text-decoration:none;"
-            href="${encodeURI(sub.file_path)}"
+            href="${API_BASE}/school-portal-permit-view.php?id=${encodeURIComponent(sub.id)}&amp;download=1"
             target="_blank" rel="noopener"
             title="Download file">
             <i class="fa-solid fa-download"></i>
@@ -213,7 +223,7 @@ function renderSubRow(sub) {
         <td><span class="sub-date">${formatDate(sub.submitted_at)}</span></td>
         <td><div class="ind-track">${getIndTrack(sub.indorsement_count)}</div></td>
         <td>${getStatusBadge(sub.status)}</td>
-        <td style="font-size:12px;color:#6b7280;max-width:180px;">${sub.remarks || '—'}</td>
+        <td style="font-size:12px;color:#6b7280;max-width:180px;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeText(sub.remarks || '—')}</td>
         <td>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 ${editBtn}

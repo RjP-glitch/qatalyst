@@ -27,6 +27,7 @@ if (ob_get_level()) ob_end_clean();
 require_once dirname(__DIR__) . '/config/security.php';
 require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/config/auth_middleware.php';
+require_once dirname(__DIR__) . '/helpers/SchoolSubmissionFile.php';
 
 setCorsHeaders();
 setSecurityHeaders();
@@ -97,37 +98,10 @@ try {
 
     if (!$row) viewerError('File not found.', 404);
 
-    // Resolve to an absolute path and make sure it's still inside the
-    // uploads directory (defense against any unexpected path traversal,
-    // even though file_path always comes from our own DB, never user input).
-    $basePath    = dirname(__DIR__);
-    $uploadsRoot = realpath($basePath . '/api/uploads/school_submissions');
-    $absPath     = realpath($basePath . '/' . $row['file_path']);
+    $path = resolveSchoolSubmissionFile((string)$row['file_path']);
+    if ($path === null) viewerError('File not found.', 404);
 
-    if ($uploadsRoot === false || $absPath === false || !str_starts_with($absPath, $uploadsRoot)) {
-        viewerError('File not found.', 404);
-    }
-    if (!is_file($absPath)) viewerError('File not found.', 404);
-
-    $originalName = (string)($row['file_name'] ?? 'document');
-    $ext          = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-
-    $mimeByExt = [
-        'pdf'  => 'application/pdf',
-        'doc'  => 'application/msword',
-        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ];
-    $mimeType = $mimeByExt[$ext] ?? 'application/octet-stream';
-
-    // Stream the file back inline (the whole reason this endpoint exists).
-    header('Content-Type: ' . $mimeType);
-    header('Content-Disposition: inline; filename="' . addslashes($originalName) . '"');
-    header('Content-Length: ' . filesize($absPath));
-    header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: private, max-age=0, must-revalidate');
-
-    readfile($absPath);
-    exit;
+    streamSchoolSubmissionFile($path, (string)($row['file_name'] ?: basename($path)), ($_GET['download'] ?? '') === '1');
 
 } catch (Throwable $e) {
     error_log(sprintf('school-portal-permit-view.php [line %d]: %s', $e->getLine(), $e->getMessage()));

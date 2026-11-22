@@ -341,10 +341,19 @@ function wizardGoTo(step) {
     [1,2,3,4].forEach(n => {
         document.getElementById(`wpanel-${n}`)?.classList.toggle('active', n === step);
         const s = document.getElementById(`wstep-${n}`);
-        if (s) s.className = n < step ? 'wstep done' : n === step ? 'wstep active' : 'wstep inactive';
+        if (s) {
+            s.classList.toggle('done', n < step);
+            s.classList.toggle('active', n === step);
+            if (n === step) s.setAttribute('aria-current', 'step');
+            else s.removeAttribute('aria-current');
+        }
     });
     const msgEl = document.getElementById('wizardMsg');
     if (msgEl) msgEl.style.display = 'none';
+    const form = document.getElementById('permitFormPanel');
+    if (form) form.scrollTop = 0;
+    const wizard = document.getElementById('wizardView');
+    if (wizard?.classList.contains('active')) wizard.scrollIntoView({ block: 'start' });
 }
 
 function wizardNext(fromStep) {
@@ -391,6 +400,7 @@ function showWizardMsg(type, html) {
     el.className     = type;
     el.innerHTML     = html;
     el.style.display = 'block';
+    el.scrollIntoView({ block: 'nearest' });
     if (type === 'success') setTimeout(() => { el.style.display = 'none'; }, 6000);
 }
 
@@ -521,14 +531,18 @@ function resetWizard() {
 }
 
 // ── View switching: applications list ↔ wizard ──────────────────────────────────
+function setPermitBuilderOpen(isOpen) {
+    document.getElementById('permitPageHeader')?.classList.toggle('hidden', isOpen);
+    document.getElementById('appsView')?.classList.toggle('active', !isOpen);
+    document.getElementById('wizardView')?.classList.toggle('active', isOpen);
+}
+
 function showAppsView() {
-    document.getElementById('appsView')?.classList.add('active');
-    document.getElementById('wizardView')?.classList.remove('active');
+    setPermitBuilderOpen(false);
 }
 
 async function showWizardView() {
-    document.getElementById('appsView')?.classList.remove('active');
-    document.getElementById('wizardView')?.classList.add('active');
+    setPermitBuilderOpen(true);
     if (!editingBatchId) {
         resetWizard();
         await autoFillFromDashboard();
@@ -603,12 +617,12 @@ function filterApps(status) {
 
 function appStatusMeta(status) {
     switch (status) {
-        case 'approved':  return { css: 'badge-approved',  label: '<i class="fa-solid fa-circle-check"></i> Approved' };
-        case 'endorsed':  return { css: 'badge-endorsed',  label: '<i class="fa-solid fa-share"></i> Endorsed' };
-        case 'review':    return { css: 'badge-review',    label: '<i class="fa-solid fa-hourglass-half"></i> Under Review' };
-        case 'rejected':  return { css: 'badge-rejected',  label: '<i class="fa-solid fa-circle-xmark"></i> Rejected' };
-        case 'returned':  return { css: 'badge-returned',  label: '<i class="fa-solid fa-rotate-left"></i> Returned' };
-        default:          return { css: 'badge-pending',   label: '<i class="fa-solid fa-clock"></i> Pending' };
+        case 'approved':  return { css: 'sdc-status-approved',  label: '<i class="fa-solid fa-circle-check"></i> Approved' };
+        case 'endorsed':  return { css: 'sdc-status-endorsed',  label: '<i class="fa-solid fa-share"></i> Endorsed' };
+        case 'review':    return { css: 'sdc-status-review',    label: '<i class="fa-solid fa-hourglass-half"></i> Under Review' };
+        case 'rejected':  return { css: 'sdc-status-rejected',  label: '<i class="fa-solid fa-circle-xmark"></i> Rejected' };
+        case 'returned':  return { css: 'sdc-status-returned',  label: '<i class="fa-solid fa-rotate-left"></i> Returned' };
+        default:          return { css: 'sdc-status-pending',   label: '<i class="fa-solid fa-clock"></i> Pending' };
     }
 }
 
@@ -628,32 +642,35 @@ function renderApplications() {
 
     if (apps.length === 0) {
         content.innerHTML = `<div class="saved-docs-empty">
-            <i class="fa-solid fa-file-shield"></i>
-            <p>${allApplications.length === 0 ? 'No permit applications yet. Click "New Permit Application" to get started.' : 'No applications match your search/filter.'}</p>
+            <i class="fa-solid ${allApplications.length === 0 ? 'fa-file-shield' : 'fa-magnifying-glass'}" aria-hidden="true"></i>
+            <p>${allApplications.length === 0 ? 'No permit applications yet. Click <strong>New Permit Application</strong> to get started.' : 'No applications match your filters.'}</p>
         </div>`;
         return;
     }
 
-    content.innerHTML = `<div class="saved-docs-list">${apps.map(app => {
+    content.innerHTML = `<div class="saved-docs-grid">${apps.map(app => {
         const meta = appStatusMeta(app.status);
         const canEdit   = ['pending', 'review', 'returned'].includes(app.status);
         const fileCount = app.files.length;
         const modeLabel = app.submission_mode === 'single' ? 'Combined file' : `${fileCount} file${fileCount !== 1 ? 's' : ''}`;
         const focusLabel = String(app.course || '').trim() || app.app_type_label || 'Permit Application';
-        const contextParts = [app.app_type_label, app.school_year, modeLabel].filter(Boolean);
+        const contextParts = [app.app_type_label, modeLabel].filter(Boolean);
 
         return `
-            <div class="sdc-enhanced">
+            <div class="saved-doc-card">
                 <div class="sdc-header">
-                    <div class="sdc-logo-placeholder"><i class="fa-solid fa-file-shield"></i></div>
+                    <div class="sdc-icon-wrap"><i class="fa-solid fa-file-shield"></i></div>
                     <div class="sdc-title-block">
-                        <div class="permit-card-focus">${escHtml(focusLabel)}</div>
-                        <div class="permit-card-context">
-                            <span class="status-badge ${meta.css}">${meta.label}</span>
-                            <span>${escHtml(contextParts.join(' · '))}</span>
+                        <div class="sdc-card-focus">${escHtml(focusLabel)}</div>
+                        <div class="sdc-card-context">
+                            <span class="sdc-status-badge ${meta.css}">${meta.label}</span>
+                            ${app.school_year ? `<span class="sdc-year-tag">S.Y. ${escHtml(app.school_year)}</span>` : ''}
                         </div>
                     </div>
                 </div>
+
+                <div class="sdc-meta">${escHtml(contextParts.join(' · '))}</div>
+                <div class="sdc-meta"><i class="fa-regular fa-clock"></i> Submitted ${formatDate(app.submitted_at)}</div>
 
                 <div class="permit-files-row">
                     ${app.files.map(f => `
@@ -667,19 +684,17 @@ function renderApplications() {
                 ${app.remarks ? `<div class="permit-remarks"><i class="fa-solid fa-comment-dots"></i> ${escHtml(app.remarks)}</div>` : ''}
 
                 <div class="sdc-actions">
-                    <span class="sub-date"><i class="fa-regular fa-clock"></i> Submitted ${formatDate(app.submitted_at)}</span>
-                    <div style="margin-left:auto;display:flex;gap:8px;">
-                        ${canEdit ? `
-                            <button class="btn btn-outline" style="padding:6px 12px;font-size:12px;" onclick="openManageModal('${app.batch_id}')">
-                                <i class="fa-solid fa-pen"></i> Manage
-                            </button>
+                    ${canEdit ? `
+                        <button class="btn sdc-open-btn" onclick="openManageModal('${app.batch_id}')">
+                            <i class="fa-solid fa-pen"></i> Manage
+                        </button>
+                        ${['pending', 'review'].includes(app.status) ? `
                             <button class="btn" style="padding:6px 12px;font-size:12px;background:#fef2f2;color:#dc2626;" onclick="openDeleteApp('${app.batch_id}', '${escHtml(app.school_name || 'this application')}')">
                                 <i class="fa-solid fa-trash"></i> Delete
-                            </button>
-                        ` : `
-                            <span style="font-size:12px;color:#9ca3af;">Locked — already ${escHtml(app.status)}</span>
-                        `}
-                    </div>
+                            </button>` : ''}
+                    ` : `
+                        <span style="font-size:12px;color:#9ca3af;">Locked — already ${escHtml(app.status)}</span>
+                    `}
                 </div>
             </div>
         `;
@@ -749,9 +764,10 @@ function renderManageExistingFiles(app) {
             <i class="fa-solid fa-file-circle-check" style="color:#2456a4;"></i>
             <a href="${API_BASE}/school-portal-permit-view.php?id=${f.id}" target="_blank" rel="noopener">${escHtml(f.file_name)}</a>
             ${f.requirement_label ? `<span class="review-file-label-tag">${escHtml(f.requirement_label)}</span>` : ''}
-            <button class="btn btn-outline" style="margin-left:auto;padding:3px 9px;font-size:11px;" onclick="deleteExistingFile(${f.id})">
-                <i class="fa-solid fa-xmark"></i> Remove
-            </button>
+            ${['pending', 'review'].includes(f.status) ? `
+                <button class="btn btn-outline" style="margin-left:auto;padding:3px 9px;font-size:11px;" onclick="deleteExistingFile(${f.id})">
+                    <i class="fa-solid fa-xmark"></i> Remove
+                </button>` : ''}
         </div>
     `).join('');
 }

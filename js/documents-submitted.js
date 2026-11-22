@@ -286,7 +286,7 @@ const DS = (() => {
         document.body.appendChild(el);
     }
 
-    function openFilePreview(path, fileName) {
+    async function openFilePreview(path, fileName) {
         if (!path) return;
         const raw = String(path).trim();
         if (!raw) return;
@@ -309,12 +309,28 @@ const DS = (() => {
 
         if (titleEl) titleEl.textContent = name;
         if (openBtn) openBtn.href = url;
+        overlay.classList.add('open');
+        document.body.style.overflow = 'hidden';
 
-        if (ext === 'pdf') {
+        const isPrivateSubmission = new URL(url).searchParams.get('action') === 'submission_file';
+        if (ext === 'pdf' && isPrivateSubmission) {
+            bodyEl.textContent = 'Loading preview.';
+            try {
+                const response = await fetch(url, { credentials: 'include' });
+                if (!response.ok || !(response.headers.get('Content-Type') || '').startsWith('application/pdf')) {
+                    throw new Error('The PDF is unavailable.');
+                }
+                const blobUrl = URL.createObjectURL(await response.blob());
+                bodyEl.innerHTML = `<iframe class="ads-fp-iframe" src="${_escHtml(blobUrl)}" title="${_escHtml(name)}"></iframe>`;
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
+            } catch (error) {
+                bodyEl.textContent = error.message;
+            }
+        } else if (ext === 'pdf') {
             bodyEl.innerHTML = `<iframe class="ads-fp-iframe" src="${_escHtml(url)}" title="${_escHtml(name)}"></iframe>`;
         } else if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
             bodyEl.innerHTML = `<div class="ads-fp-img-wrap"><img class="ads-fp-img" src="${_escHtml(url)}" alt="${_escHtml(name)}"></div>`;
-        } else if (ext === 'doc' || ext === 'docx') {
+        } else if ((ext === 'doc' || ext === 'docx') && !isPrivateSubmission) {
             const viewerUrl = `https://docs.google.com/gview?url=${encodeURIComponent(url)}&embedded=true`;
             bodyEl.innerHTML = `<iframe class="ads-fp-iframe" src="${_escHtml(viewerUrl)}" title="${_escHtml(name)}"></iframe>`;
         } else {
@@ -328,8 +344,6 @@ const DS = (() => {
                 </div>`;
         }
 
-        overlay.classList.add('open');
-        document.body.style.overflow = 'hidden';
     }
 
     function closeFilePreview() {

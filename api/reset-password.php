@@ -73,10 +73,10 @@ try {
     }
 
     // Validate input
-    $token = isset($data['token']) ? trim($data['token']) : null;
-    $code = isset($data['code']) ? trim($data['code']) : null;
-    $password = isset($data['password']) ? $data['password'] : null;
-    $password_confirm = isset($data['password_confirm']) ? $data['password_confirm'] : null;
+    $token = is_string($data['token'] ?? null) ? trim($data['token']) : '';
+    $code = is_string($data['code'] ?? null) ? trim($data['code']) : '';
+    $password = is_string($data['password'] ?? null) ? $data['password'] : '';
+    $password_confirm = is_string($data['password_confirm'] ?? null) ? $data['password_confirm'] : '';
 
     if (!$token || !$code || !$password || !$password_confirm) {
         $response->error('All fields are required', [], 400);
@@ -112,11 +112,13 @@ try {
     }
     auditEnsureTable($pdo);
 
+    $pdo->beginTransaction();
     // Verify the token and code
     $resetToken = new PasswordResetToken($pdo);
     $tokenData = $resetToken->verifyResetCode($token, $code);
 
     if (!$tokenData) {
+        $pdo->commit();
         auditLog([
             'pdo' => $pdo,
             'action' => 'password_reset_complete',
@@ -137,6 +139,7 @@ try {
     ]);
 
     if (!$updated) {
+        $pdo->rollBack();
         auditLog([
             'pdo' => $pdo,
             'user_id' => (int)$tokenData['user_id'],
@@ -150,7 +153,12 @@ try {
     }
 
     // Mark token as used
-    $resetToken->markTokenAsUsed($token);
+    if (!$resetToken->markTokenAsUsed($token)) {
+        throw new RuntimeException('Could not consume password reset token.');
+    }
+    $revokeSessions = $pdo->prepare('DELETE FROM login_sessions WHERE user_id = ?');
+    $revokeSessions->execute([(int)$tokenData['user_id']]);
+    $pdo->commit();
 
     auditLog([
         'pdo' => $pdo,
@@ -166,19 +174,15 @@ try {
         'message' => 'Password reset successfully'
     ], 'Password reset successful', 200);
 
-} catch (PDOException $e) {
+} catch (Throwable $e) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log('Password reset completion failed: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Database error occurred',
-        'errors' => []
-    ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
-    
-} catch (Exception $e) {
-    http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => $e->getMessage(),
+        'message' => 'Unable to reset the password. Please try again.',
         'errors' => []
     ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
 }

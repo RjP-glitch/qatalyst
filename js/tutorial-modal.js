@@ -339,7 +339,7 @@
             render: () => `
                 ${tip(1, 'Open the <strong>⚙ Settings</strong> tab. Under <strong>Find &amp; Replace Rules</strong>, load a preset (e.g. <em>+ Agree/Disagree Scale</em>) if your data uses text responses like "Strongly Agree".')}
                 ${tip(2, 'Check <strong>Respondent Info Columns</strong> — confirm the column letters for Name (<code>J</code>), Email (<code>L</code>), School (<code>M</code>), etc. These are auto-filled from the file but may need adjusting.')}
-                ${tip(3, 'Under <strong>Scale &amp; Labels</strong>, review result thresholds. Defaults: 90% = <strong>Outstanding</strong>, 80% = Very Satisfactory, 70% = Satisfactory.')}
+                ${tip(3, 'Manage score ranges and labels in <strong>Main Settings → Rating Scales</strong>.')}
                 ${tip(4, 'Add sheet names to <strong>Skip Sheets</strong> to exclude summary or cover tabs from processing.')}
                 <div class="tut-mock">
                     <div class="tut-mock-bar">

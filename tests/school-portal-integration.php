@@ -76,6 +76,14 @@ try {
     foreach (['users', 'public_schools', 'private_schools', 'districts', 'login_sessions', 'login_attempts', 'email_verification_codes', 'school_submissions', 'school_calendar_documents', 'user_roles', 'workshops', 'evaluation_programs', 'respondents', 'program_imports', 'workshop_dropdown_options', 'eval_settings', 'speaker_display_settings'] as $table) {
         $testDb->exec("CREATE TABLE `$table` LIKE `" . str_replace('`', '``', DB_NAME) . "`.`$table`");
     }
+    $testDb->exec("CREATE TABLE password_reset_tokens LIKE `" . str_replace('`', '``', DB_NAME) . "`.password_reset_tokens");
+    if (!$testDb->query("SHOW COLUMNS FROM password_reset_tokens LIKE 'attempts'")->fetch()) {
+        $testDb->exec(file_get_contents($root . '/migrations/add_password_reset_attempts.sql'));
+    }
+    $testDb->exec(file_get_contents($root . '/migrations/create_password_reset_request_limits.sql'));
+    foreach (['two_factor_codes', 'workshop_participants', 'evaluation_questions', 'evaluation_question_categories'] as $table) {
+        $testDb->exec("CREATE TABLE `$table` LIKE `" . str_replace('`', '``', DB_NAME) . "`.`$table`");
+    }
     $testDb->exec("INSERT INTO districts (id, name) VALUES (1, 'DISTRICT 1'), (2, 'DISTRICT 2')");
     $testDb->exec("INSERT INTO public_schools (id, name, position, school_name, school_id, district, district_id, active) VALUES (1, 'Old Head', 'Principal I', 'Public Test School', '123456', 'DISTRICT 1', 1, 1)");
     $testDb->exec("INSERT INTO private_schools (id, name, school_id_no, levels, active) VALUES (1, 'Private Test School', '654321', '[\"elem\"]', 1), (777, 'Unrelated Private School', '777777', '[\"elem\"]', 1)");
@@ -91,8 +99,9 @@ try {
     $testDb->exec("INSERT INTO school_submissions (id, user_id, school_id, district_id, type, title, file_name, file_path) VALUES (1, 2, 1, 1, 'calendar', 'Old Submission Title', 'fixture.pdf', 'fixture.pdf')");
 
     foreach (['api', 'config', 'helpers', 'models'] as $folder) mkdir($runtime . '/' . $folder, 0700, true);
-    foreach (['config/security.php', 'config/auth_middleware.php', 'config/school_portal.php', 'config/audit_log.php', 'config/audit_operations.php', 'helpers/SchoolVerification.php', 'helpers/FileEncryption.php', 'models/User.php', 'api/Response.php'] as $file) copy($root . '/' . $file, $runtime . '/' . $file);
+    foreach (['config/security.php', 'config/auth_middleware.php', 'config/school_portal.php', 'config/audit_log.php', 'config/audit_operations.php', 'helpers/SchoolVerification.php', 'helpers/SchoolSubmissionFile.php', 'helpers/FileEncryption.php', 'models/User.php', 'api/Response.php'] as $file) copy($root . '/' . $file, $runtime . '/' . $file);
     foreach (glob($root . '/api/*.php') as $file) copy($file, $runtime . '/api/' . basename($file));
+    copy($root . '/models/PasswordResetToken.php', $runtime . '/models/PasswordResetToken.php');
     file_put_contents($runtime . '/config/database.php', <<<'PHP'
 <?php
 date_default_timezone_set('Asia/Manila');
@@ -109,6 +118,7 @@ PHP);
 <?php
 class EmailHelper {
     public function sendVerificationCode(...$args): bool { return true; }
+    public function sendPasswordResetCode(...$args): bool { return true; }
 }
 PHP);
     $socket = stream_socket_server('tcp://127.0.0.1:0', $error, $errorMessage);
@@ -153,11 +163,42 @@ PHP);
     expectStatus(request('programs.php?page=qatame', 'GET', null, '', ['Authorization: Bearer orphan-fixture']), 401, 'Legacy school admin bearer token cannot read SDO programs');
     $testDb->exec("UPDATE users SET role = 'viewer', permissions = '[\"dashboard\"]' WHERE id = 1");
     expectStatus(request('programs.php?page=qatame', 'GET', null, $sdo), 403, 'SDO without programs permission remains denied');
+    expectStatus(request('view-tables-api.php?action=tables', 'GET', null, $sdo), 403, 'SDO viewers cannot inspect the database schema');
+    expectStatus(request('responses.php?workshop_day_id=1', 'GET', null, $sdo), 403, 'SDO without responses permission cannot read live evaluations');
     $testDb->exec("UPDATE users SET permissions = '[\"programs\"]' WHERE id = 1");
     expectStatus(request('programs.php?page=qatame', 'GET', null, $sdo), 200, 'Explicit programs permission grants SDO access');
     $testDb->exec("UPDATE users SET status = 'inactive' WHERE id = 1");
     expectStatus(request('programs.php?page=qatame', 'GET', null, $sdo), 401, 'Inactive SDO cannot access programs');
     $testDb->exec("UPDATE users SET role = 'admin', permissions = '[]', status = 'active' WHERE id = 1");
+    expectStatus(request('view-tables-api.php?action=tables'), 401, 'Database schema requires authentication');
+    expectStatus(request('view-tables-api.php?action=tables', 'GET', null, $sdo), 200, 'SDO administrators can inspect the database schema');
+    $missingLiveResponses = request('responses.php?workshop_day_id=1', 'GET', null, $sdo);
+    expectStatus($missingLiveResponses, 200, 'An import-only database can list unavailable live responses');
+    check($missingLiveResponses['json']['data'] === [], 'The import-only database returns an empty live list');
+    expectStatus(request('responses.php?submission_id=1', 'GET', null, $sdo), 404, 'An import-only database has no live response to view');
+    expectStatus(request('responses.php?submission_id=1', 'DELETE', null, $sdo), 404, 'An import-only database has no live response to delete');
+
+    // Some installations omit these tables. Create the live response fixture in the test database.
+    $testDb->exec('CREATE TABLE workshop_days (id INT AUTO_INCREMENT PRIMARY KEY, workshop_id INT, day_number INT, day_date DATE, title VARCHAR(255))');
+    $testDb->exec('CREATE TABLE evaluation_submissions (id INT AUTO_INCREMENT PRIMARY KEY, workshop_day_id INT, participant_id INT, submitted_at DATETIME DEFAULT CURRENT_TIMESTAMP, average_score DECIMAL(6, 2))');
+    $testDb->exec('CREATE TABLE evaluation_answers (submission_id INT, question_id INT, rating_value DECIMAL(6, 2), text_value TEXT, select_value VARCHAR(255))');
+    $testDb->exec('CREATE TABLE evaluation_speaker_answers (submission_id INT, resource_speaker_id INT, question_id INT, rating_value DECIMAL(6, 2))');
+    $testDb->exec('CREATE TABLE resource_speakers (id INT PRIMARY KEY, name VARCHAR(255), speaker_number INT)');
+    $liveWorkshop = (int)scalar('SELECT MIN(id) FROM workshops');
+    $testDb->exec("INSERT INTO workshop_days (workshop_id, day_number, day_date, title) VALUES ($liveWorkshop, 1, '2026-10-08', 'Day 1')");
+    $liveDay = (int)$testDb->lastInsertId();
+    $testDb->exec("INSERT INTO workshop_participants (workshop_id, full_name, email, attendance_status) VALUES ($liveWorkshop, 'Live Fixture', 'live@example.test', 'attended')");
+    $liveParticipant = (int)$testDb->lastInsertId();
+    $testDb->exec("INSERT INTO evaluation_submissions (workshop_day_id, participant_id, average_score) VALUES ($liveDay, $liveParticipant, 3.5)");
+    $liveSubmission = (int)$testDb->lastInsertId();
+    $liveResponses = request('responses.php?workshop_day_id=' . $liveDay, 'GET', null, $sdo);
+    expectStatus($liveResponses, 200, 'Live workshop responses return JSON');
+    check((int)$liveResponses['json']['data'][0]['id'] === $liveSubmission, 'Live workshop responses return their submission ID');
+    $liveDetail = request('responses.php?submission_id=' . $liveSubmission, 'GET', null, $sdo);
+    expectStatus($liveDetail, 200, 'Live submission detail loads by submission ID');
+    check((float)$liveDetail['json']['data']['average_rating'] === 3.5, 'The submission detail preserves its average rating');
+    expectStatus(request('responses.php?submission_id=' . $liveSubmission, 'DELETE', null, $sdo), 200, 'SDO can delete the live submission');
+    check((int)scalar('SELECT COUNT(*) FROM workshop_participants WHERE id = ?', [$liveParticipant]) === 1, 'Deleting a live submission keeps the participant');
     $registration = ['first_name' => 'Private', 'last_name' => 'Fixture', 'email' => 'new@example.test', 'password' => 'FixturePassword!42', 'role' => 'admin', 'school_type' => 'private', 'school_id' => 1, 'school' => 'Tampered Name', 'grade' => '["shs"]'];
 
     expectStatus(request('school-portal-register.php', 'POST', [...$registration, 'school_id' => null]), 422, 'Custom school registration is rejected');
@@ -259,6 +300,31 @@ PHP);
     expectStatus($res, 200, 'SDO submissions list loads');
     $records = $res['json']['records'];
     check(($records[0]['school_name'] ?? '') === 'Public Renamed', 'SDO submissions display the current public school name');
+    $permitPath = 'api/uploads/school_submissions/2/permit-fixture.pdf';
+    mkdir(dirname($runtime . '/' . $permitPath), 0700, true);
+    file_put_contents($runtime . '/' . $permitPath, 'Synthetic permit fixture');
+    $testDb->prepare("INSERT INTO school_submissions (user_id, school_id, district_id, type, title, file_name, file_path) VALUES (2, 1, 2, 'permit', 'Permit Fixture', 'permit.pdf', ?)")->execute([$permitPath]);
+    $permitId = (int)$testDb->lastInsertId();
+    $res = request('documents-submitted.php?scope=all&type=permit', 'GET', null, $sdo);
+    check(($res['json']['records'][0]['submitted_by'] ?? null) === 'Public User', 'Older permits fall back to the linked submitter account');
+    $permitHistory = [
+        ['event' => 'submitted', 'by' => 'Original Submitter', 'gpr3_submission' => ['course' => 'Elementary, Junior High School']],
+        ['event' => 'status_update', 'by' => 'SDO Fixture'],
+    ];
+    $testDb->prepare('UPDATE school_submissions SET history_json = ? WHERE id = ?')->execute([json_encode($permitHistory), $permitId]);
+    $res = request('documents-submitted.php?scope=all&type=permit', 'GET', null, $sdo);
+    $permitRecord = $res['json']['records'][0] ?? [];
+    check(($permitRecord['submitted_by'] ?? null) === 'Original Submitter', 'Older permits display the original submitter recorded in the history');
+    check(($permitRecord['history'][0]['gpr3_submission']['course'] ?? null) === 'Elementary, Junior High School', 'Permit list retains the submitted course or program');
+    $portalDownload = 'school-portal-permit-view.php?id=' . $permitId . '&download=1';
+    $staffDownload = 'documents-submitted.php?action=submission_file&id=' . $permitId;
+    foreach ([$portalDownload => $public, $staffDownload => $sdo] as $download => $cookie) {
+        $file = request($download, 'GET', null, $cookie, [], null, true);
+        check($file['status'] === 200 && $file['raw'] === 'Synthetic permit fixture', 'Authorized permit download returns the fixture');
+        expectStatus(request($download, 'GET', null, '', [], null, true), 401, 'Anonymous permit download is denied');
+    }
+    expectStatus(request($portalDownload, 'GET', null, $private, [], null, true), 404, 'Another school cannot download the permit');
+    expectStatus(request($staffDownload, 'GET', null, $public), 401, 'School session cannot use the staff download route');
     expectStatus(request('school-portal-profile-update.php', 'POST', ['email' => 'not-an-email'], $public), 422, 'Invalid directory contact email is rejected');
     expectStatus(request('school-portal-profile-update.php', 'POST', ['birthdate' => '2026-02-31'], $public), 422, 'Impossible directory date is rejected');
     expectStatus(request('school-portal-profile-update.php', 'POST', ['name' => 'Do Not Touch Private'], $orphan), 403, 'Missing public link cannot fall back to private school with the same ID');
@@ -391,9 +457,83 @@ PHP);
     expectStatus(request('audit_logs.php', 'GET', null, $sdo), 403, 'SDO audit review still requires permission');
     $testDb->exec("UPDATE users SET role = 'admin', permissions = '[]' WHERE id = 1");
 
-    expectStatus(request('documents-submitted.php?action=update', 'POST', ['id' => 1, 'status' => 'Returned for Correction', 'remarks' => 'Check dates'], $sdo), 200, 'SDO submission decision succeeds with audit capture');
+    $returnDecision = ['id' => 1, 'status' => 'Returned for Correction'];
+    expectStatus(request('documents-submitted.php?action=update', 'POST', $returnDecision, $sdo), 422, 'A return requires a new reason');
+    expectStatus(request('documents-submitted.php?action=update', 'POST', $returnDecision + ['remarks' => " \t\n\u{00A0}"], $sdo), 422, 'Whitespace cannot be used as a return reason');
+    expectStatus(request('documents-submitted.php?action=update', 'POST', $returnDecision + ['remarks' => 'Check dates', 'expected_status' => 'Approved'], $sdo), 409, 'An outdated workflow action cannot change the submission');
+    expectStatus(request('documents-submitted.php?action=update', 'POST', $returnDecision + ['remarks' => 'Check dates', 'expected_status' => 'Pending Review'], $sdo), 200, 'SDO submission decision succeeds with audit capture');
     $decision = request('school-portal-activity.php?search=documents-submitted', 'GET', null, $public);
     check(count(array_filter($decision['json']['data'], fn($row) => $row['entity_type'] === 'school_submissions' && $row['account_type'] === 'sdo_personnel' && ($row['details']['records'][0]['changes']['remarks']['after'] ?? '') === 'Check dates')) > 0, 'School sees the SDO submission decision and its changed remarks');
+
+    foreach (['Pending Review', 'draft'] as $status) {
+        expectStatus(request('documents-submitted.php?action=update', 'POST', ['id' => 1, 'status' => $status], $sdo), 409, 'SDO cannot move a returned document to ' . $status);
+    }
+    $testDb->prepare("UPDATE school_submissions SET calendar_document_id = ? WHERE id = 1")->execute([$calendarId]);
+    expectStatus(request('school-portal-calendar.php?document_id=' . $calendarId, 'DELETE', null, $public), 409, 'Calendar Builder cannot delete a linked returned calendar saved as a draft');
+    expectStatus(request('school-portal-calendar.php?document_id=' . $calendarId, 'GET', null, $public), 200, 'The returned calendar remains available to edit');
+    check(scalar('SELECT status FROM school_submissions WHERE id = 1') === 'Returned for Correction', 'Rejected actions preserve the calendar submission status');
+
+    expectStatus(request('school-portal-tuition.php?action=list', 'GET', null, $private), 200, 'Tuition Builder initializes its draft storage');
+    $tuitionFixture = $testDb->prepare("INSERT INTO school_tuition_documents (user_id, private_school_id, title, mode, payload_json) VALUES (?, 1, ?, 'no_increase', '{}')");
+    $tuitionFixture->execute([$newId, 'Returned Tuition Fixture']);
+    $tuitionId = (int)$testDb->lastInsertId();
+    $testDb->prepare("INSERT INTO school_submissions (user_id, private_school_id, type, title, file_name, file_path, status) VALUES (?, 1, 'no_tuition', 'Returned Tuition Fixture', 'fees.json', ?, 'Returned for Correction')")
+        ->execute([$newId, 'school_tuition_documents:' . $tuitionId]);
+    expectStatus(request('school-portal-tuition.php', 'POST', ['action' => 'delete', 'id' => $tuitionId], $private), 409, 'Tuition Builder cannot delete a returned no-increase document saved as a draft');
+    check((int)scalar('SELECT COUNT(*) FROM school_tuition_documents WHERE id = ?', [$tuitionId]) === 1, 'The returned tuition document remains stored');
+    $tuitionFixture->execute([$newId, 'Unsubmitted Tuition Fixture']);
+    $draftTuitionId = (int)$testDb->lastInsertId();
+    expectStatus(request('school-portal-tuition.php', 'POST', ['action' => 'delete', 'id' => $draftTuitionId], $private), 200, 'An unsubmitted tuition draft can still be deleted');
+
+    expectStatus(request('documents-submitted.php?action=update', 'POST', ['id' => $permitId, 'status' => 'Returned for Correction', 'remarks' => 'Please correct the checklist.'], $sdo), 200, 'SDO can return a permit with a reason');
+    foreach (['school-portal-permit.php?action=delete_file', 'school-portal-submissions.php?action=delete', 'school-portal-delete.php'] as $path) {
+        expectStatus(request($path, 'POST', ['id' => $permitId], $public), 403, 'Returned permit file is protected by ' . $path);
+    }
+    expectStatus(request('school-portal-permit.php?action=delete', 'POST', ['batch_id' => 'legacy-' . $permitId], $public), 403, 'A returned permit application cannot be deleted');
+    $file = request($portalDownload, 'GET', null, $public, [], null, true);
+    check($file['status'] === 200 && $file['raw'] === 'Synthetic permit fixture', 'The returned permit file remains available after deletion requests');
+
+    $workflowApi = 'documents-submitted.php';
+    $batchId = 'fixture-indorsement-batch';
+    $batchHistory = json_encode([['event' => 'submitted', 'gpr3_submission' => [
+        'permit_batch_id' => $batchId, 'address' => 'Original address', 'course' => 'Elementary Course',
+    ]]]);
+    $fileFixture = $testDb->prepare("INSERT INTO school_submissions
+        (user_id, school_id, district_id, type, title, file_name, file_path, school_year, status, history_json)
+        VALUES (2, 1, 2, 'permit', 'Indorsement Fixture', ?, ?, '2026-2027', 'pending', ?)");
+    $fileFixture->execute(['permit-a.pdf', $permitPath, $batchHistory]);
+    $batchFirstId = (int)$testDb->lastInsertId();
+    $fileFixture->execute(['permit-b.pdf', $permitPath, $batchHistory]);
+    $batchSecondId = (int)$testDb->lastInsertId();
+    $forward = ['action' => 'update', 'id' => $batchSecondId, 'status' => 'For Endorsement'];
+    $listLetters = ['action' => 'list_indorsements', 'id' => $batchFirstId];
+
+    $first = request($workflowApi, 'POST', $forward + ['expected_status' => 'Pending Review'], $sdo);
+    expectStatus($first, 200, 'A permit batch advances and automatically saves a letter');
+    check(($first['json']['indorsement_number'] ?? 0) === 1, 'The first forwarding saves the first indorsement');
+    check((int)scalar("SELECT COUNT(*) FROM school_submissions WHERE id IN (?, ?) AND status = 'For Endorsement' AND indorsement_count = 1", [$batchFirstId, $batchSecondId]) === 2, 'Both files share the workflow advance and letter number');
+    $retry = request($workflowApi, 'POST', $forward, $sdo);
+    check(($retry['json']['indorsement_number'] ?? 0) === 1, 'Retrying the same forwarding does not allocate another letter');
+    $letters = request($workflowApi, 'POST', $listLetters, $sdo)['json']['letters'];
+    check(array_column($letters, 'ind_number') === [1] && $letters[0]['address'] === 'Original address', 'The application saves one shared letter with a snapshot of the submitted details');
+    expectStatus(request($workflowApi, 'POST', $listLetters, $public), 401, 'School accounts cannot open the staff letter editor');
+    $edited = $letters[0];
+    $edited['body_text'] = 'Verified and edited letter.';
+    expectStatus(request($workflowApi, 'POST', ['action' => 'save_indorsement', 'id' => $batchSecondId, 'ind_number' => 1, 'letter' => $edited], $sdo), 200, 'Staff can edit the saved letter through either file in its application');
+
+    foreach ([$batchFirstId, $batchSecondId] as $fileId) {
+        expectStatus(request($workflowApi, 'POST', ['action' => 'update', 'id' => $fileId, 'status' => 'Returned for Correction', 'remarks' => 'Update the address'], $sdo), 200, 'Staff can return a forwarded permit file for correction');
+    }
+    expectStatus(request($workflowApi, 'POST', $forward, $sdo), 409, 'A returned application cannot allocate a letter before resubmission');
+    $correctedHistory = str_replace('Original address', 'Corrected address', $batchHistory);
+    $testDb->prepare("UPDATE school_submissions SET status = 'pending', history_json = ? WHERE id IN (?, ?)")
+        ->execute([$correctedHistory, $batchFirstId, $batchSecondId]);
+    $second = request($workflowApi, 'POST', $forward + ['expected_status' => 'Pending Review'], $sdo);
+    check(($second['json']['indorsement_number'] ?? 0) === 2, 'Forwarding the corrected application saves the second indorsement');
+    $letters = request($workflowApi, 'POST', $listLetters, $sdo)['json']['letters'];
+    check(array_column($letters, 'ind_number') === [2, 1] && $letters[0]['address'] === 'Corrected address'
+        && $letters[1]['address'] === 'Original address' && $letters[1]['body_text'] === 'Verified and edited letter.',
+        'The new letter uses the corrected details and preserves earlier saved edits');
 
     require $root . '/config/audit_log.php';
     $deleteFixture->execute(['audit-identity@example.test', $hash, 'teacher', 'portal_user', 'private', 1]);
@@ -420,6 +560,38 @@ PHP);
     $csv = request('audit_logs.php?export=csv&school_type=private&school_id=1', 'GET', null, $sdo, [], null, true);
     check($csv['status'] === 200 && str_contains($csv['raw'], 'actor_name') && str_contains($csv['raw'], 'request_id') && str_contains($csv['raw'], 'Delete Fixture'), 'CSV export preserves the evidence needed for review');
     check((int)scalar("SELECT COUNT(*) FROM audit_logs WHERE action = 'export'") === 1, 'Exporting audit evidence is itself logged');
+
+    $challenge = bin2hex(random_bytes(32));
+    $testDb->prepare("INSERT INTO two_factor_codes (user_id, code, temp_token, expires_at) VALUES (1, '483251', ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))")->execute([$challenge]);
+    $challengeInput = ['temp_token' => $challenge, 'code' => '483251'];
+    expectStatus(request('verify-2fa.php', 'POST', $challengeInput), 200, 'A valid 2FA challenge creates a session');
+    expectStatus(request('verify-2fa.php', 'POST', $challengeInput), 401, 'A used 2FA challenge is rejected');
+
+    $registeredReset = request('forgot-password.php', 'POST', ['email' => 'sdo@example.test']);
+    $unknownReset = request('forgot-password.php', 'POST', ['email' => 'unknown@example.test']);
+    expectStatus($registeredReset, 200, 'Registered address receives a generic reset response');
+    expectStatus($unknownReset, 200, 'Unknown address receives the same reset status');
+    check($registeredReset['json']['message'] === $unknownReset['json']['message'] && strlen($unknownReset['json']['data']['token']) === 100, 'Reset responses have a consistent public shape');
+    expectStatus(request('forgot-password.php', 'POST', ['email' => 'SDO@example.test']), 429, 'Reset throttling applies across email case variants');
+    $issuedToken = $registeredReset['json']['data']['token'];
+    check((int)scalar('SELECT COUNT(*) FROM password_reset_tokens WHERE token = ? AND is_used = 0', [$issuedToken]) === 1, 'Throttled requests preserve the outstanding reset token');
+    $testDb->prepare('DELETE FROM password_reset_tokens WHERE token = ?')->execute([$issuedToken]);
+
+    $resetInsert = $testDb->prepare("INSERT INTO password_reset_tokens (user_id, token, code, expires_at) VALUES (1, ?, '483251', DATE_ADD(NOW(), INTERVAL 15 MINUTE))");
+    $resetToken = bin2hex(random_bytes(50));
+    $resetInsert->execute([$resetToken]);
+    $resetInput = ['token' => $resetToken, 'code' => '111111', 'password' => 'FixtureNewPassword42', 'password_confirm' => 'FixtureNewPassword42'];
+    for ($attempt = 0; $attempt < 5; $attempt++) {
+        $endpoint = $attempt % 2 === 0 ? 'verify-reset-code.php' : 'reset-password.php';
+        expectStatus(request($endpoint, 'POST', $resetInput), 400, 'Incorrect reset code is rejected');
+    }
+    check((int)scalar('SELECT attempts FROM password_reset_tokens WHERE token = ?', [$resetToken]) === 5, 'Both reset endpoints share the attempt counter');
+    $resetInput['code'] = '483251';
+    expectStatus(request('reset-password.php', 'POST', $resetInput), 400, 'Correct code cannot unlock an exhausted token');
+    $resetInput['token'] = bin2hex(random_bytes(50));
+    $resetInsert->execute([$resetInput['token']]);
+    expectStatus(request('reset-password.php', 'POST', $resetInput), 200, 'A fresh token can reset the password');
+    check((int)scalar('SELECT COUNT(*) FROM login_sessions WHERE user_id = 1') === 0, 'Successful password reset revokes existing sessions');
 
     echo PHP_EOL . $passed . ' checks passed. Real school data and email delivery were not changed.' . PHP_EOL;
 

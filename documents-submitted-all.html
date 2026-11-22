@@ -8,7 +8,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&amp;display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-    <link rel="stylesheet" href="css/documents-submitted.css?v37" />
+    <link rel="stylesheet" href="css/notifications.css?v2" />
+    <link rel="stylesheet" href="css/manual-help-btn.css" />
+    <link rel="stylesheet" href="css/documents-submitted.css?v42" />
     <link rel="stylesheet" href="css/all.min.css" />
     <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
     <!--<link rel="stylesheet" href="css/file-preview.css" />-->
@@ -116,8 +118,9 @@
                     <p>View all school-submitted documents including calendar, tuition, and other document types</p>
                 </div>
                 <div class="page-header-right">
-                    <button class="btn" onclick="navigate('checklist')">
-                        <i class="fa-solid fa-arrow-left"></i> Back to Checklist
+                    <button class="manual-help-btn" type="button"
+                        onclick="window.location.href='user-manual.html?page=documents-submitted-all.html'">
+                        <i class="fa-solid fa-circle-question" aria-hidden="true"></i><span>Help</span>
                     </button>
                     <button class="mobile-menu-btn" id="mobileMenuBtn" onclick="toggleMobileSidebar()">
                         <i class="fa-solid fa-bars"></i>
@@ -125,11 +128,9 @@
                 </div>
             </div>
 
-            <div class="all-docs-shell">
-                <div class="all-docs-card">
-                    <div class="all-docs-body" id="adsBody">
-                        <div class="all-docs-empty"><i class="fa-solid fa-spinner fa-spin"></i>&nbsp; Loading submissions...</div>
-                    </div>
+            <div class="all-docs-shell ads-page-shell">
+                <div id="adsBody">
+                    <div class="all-docs-empty"><i class="fa-solid fa-spinner fa-spin"></i>&nbsp; Loading submissions...</div>
                 </div>
             </div>
         </div>
@@ -140,42 +141,51 @@
         <div class="dsd-modal" onclick="event.stopPropagation()">
             <div class="dsd-modal-head">
                 <h2 id="adsDetailTitle">Submission Details</h2>
-                <div class="dsd-modal-head-actions" id="adsModalHeadActions">
-                    <!-- populated by JS: toggle preview, generate indorsement, print -->
+                <div class="dsd-modal-head-actions">
+                    <button type="button" class="dsd-btn-indorsement" id="adsSavedIndorsementBtn" onclick="ADS.openSavedIndorsements()" hidden>
+                        <i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Download Saved Indorsement
+                    </button>
                 </div>
                 <button class="ds-close-btn" type="button" onclick="ADS.closeDetailModal()">
                     <i class="fa-solid fa-xmark"></i>
                 </button>
             </div>
             <div class="dsd-body" id="adsDetailBody"></div>
-            <div class="dsd-modal-footer">
-                <div class="dsd-footer-group dsd-footer-status">
-                    <div class="dsd-footer-status-copy">
-                        <label class="dsf-label" for="adsDetailStatus"><i class="fa-solid fa-flag"></i> Update status</label>
-                        <span id="adsDetailStatusHelp" class="dsf-status-help">Choose the next review step</span>
-                    </div>
-                    <select id="adsDetailStatus" class="all-docs-select dsd-footer-select" aria-describedby="adsDetailStatusHelp">
-                        <option value="Pending Review">Pending Review</option>
-                        <option value="Approved">Approved</option>
-                        <option value="Returned for Correction">Returned for Correction</option>
-                        <option value="For Endorsement">For Endorsement</option>
-                        <option value="Released to School">Released to School</option>
-                        <option value="draft">Draft (For Edit)</option>
-                    </select>
-                </div>
-                <div class="dsd-footer-group dsd-footer-remarks">
-                    <label class="dsf-label"><i class="fa-solid fa-comment-dots"></i> Remarks</label>
-                    <input id="adsDetailRemarks" type="text" class="all-docs-search-wrap dsd-footer-input" placeholder="Add remarks or notes..." />
-                </div>
-                <div class="dsd-modal-footer-right">
-                    <div id="adsDetailMsg" class="dsf-msg"></div>
-                    <button id="adsDetailSaveBtn" class="dsf-btn-save" onclick="ADS.saveDetailStatus()">
-                        <i class="fa-solid fa-floppy-disk"></i> Save Status
-                    </button>
-                </div>
+            <div class="dsd-modal-footer" id="adsDetailFooter" hidden>
+                <div id="adsDetailMsg" class="dsf-msg" role="status"></div>
+                <button id="adsReturnBtn" class="dsf-btn-save dsf-btn-return" type="button" onclick="ADS.openCorrectionDialog()" hidden>
+                    <i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i> Return for Correction
+                </button>
+                <button id="adsAdvanceBtn" class="dsf-btn-save" type="button" onclick="ADS.advanceDetailStatus()" hidden></button>
             </div>
         </div>
     </div>
+
+    <dialog id="adsCorrectionDialog" class="dsd-correction-dialog" aria-labelledby="adsCorrectionTitle" oncancel="ADS.cancelCorrection(event)">
+        <form onsubmit="ADS.submitCorrection(event)">
+            <h2 id="adsCorrectionTitle">Return for Correction</h2>
+            <label class="dsf-label" for="adsCorrectionReason">Reason for return</label>
+            <textarea id="adsCorrectionReason" rows="4" required autofocus
+                placeholder="Describe what the school needs to correct" oninput="this.setCustomValidity('')"></textarea>
+            <div id="adsCorrectionMsg" class="dsf-msg" role="status"></div>
+            <div class="dsd-correction-actions">
+                <button id="adsCorrectionCancel" class="dsf-btn-save dsf-btn-cancel" type="button" onclick="ADS.cancelCorrection()">Cancel</button>
+                <button id="adsCorrectionSubmit" class="dsf-btn-save dsf-btn-return" type="submit">Return Submission</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="adsSavedIndorsementsDialog" class="dsd-correction-dialog ads-indorsements-dialog" aria-labelledby="adsSavedIndorsementsTitle">
+        <div class="ads-indorsements-heading">
+            <h2 id="adsSavedIndorsementsTitle">Saved Indorsements</h2>
+            <form method="dialog">
+                <button type="submit" class="ds-close-btn" aria-label="Close saved indorsements">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </form>
+        </div>
+        <div id="adsSavedIndorsementsList" aria-live="polite"></div>
+    </dialog>
 
     <style>
 
@@ -193,31 +203,6 @@
             padding: 2px 7px;
             margin-left: 8px;
         }
-        .ads-permit-file-chips {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            padding: 10px 14px;
-            border-bottom: 1px solid #f3f4f6;
-        }
-        .ads-permit-file-chip {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 5px 11px;
-            border-radius: 7px;
-            font-size: 12px;
-            font-weight: 500;
-            color: #1d4ed8;
-            background: #eff6ff;
-            border: 1px solid #bfdbfe;
-            cursor: pointer;
-            transition: background .12s, border-color .12s;
-            max-width: 220px;
-        }
-        .ads-permit-file-chip:hover { background: #dbeafe; border-color: #93c5fd; }
-        .ads-permit-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .ads-permit-file-chip i { color: #2563eb; flex-shrink: 0; }
         .ads-permit-sy-row {
             display: flex;
             gap: 14px;
@@ -226,26 +211,36 @@
             color: #6b7280;
         }
         .ads-permit-sy-row span { display: flex; align-items: center; gap: 5px; }
-        .ads-permit-batch-files-section {
+        .ads-submission-files-section {
             background: #f0f4ff;
             border: 1.5px solid #c7d7ff;
             border-radius: 10px;
             padding: 12px 14px;
-            margin-bottom: 14px;
+            margin: 12px 20px 0;
         }
-        .ads-permit-batch-file-row {
+        .ads-submission-file-row {
             display: flex;
             align-items: center;
+            width: 100%;
             gap: 8px;
             padding: 6px 8px;
+            border: 0;
             border-radius: 6px;
+            background: transparent;
+            font: inherit;
             font-size: 12.5px;
             color: #374151;
             margin-top: 4px;
+            box-sizing: border-box;
+            text-decoration: none;
+            text-align: left;
         }
-        .ads-permit-batch-file-row.is-active { background: #dbeafe; font-weight: 600; }
-        .ads-permit-batch-file-row i { color: #2563eb; flex-shrink: 0; }
-        .ads-permit-batch-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        :is(a, button).ads-submission-file-row { cursor: pointer; }
+        :is(a, button).ads-submission-file-row:hover { background: #e0eaff; }
+        .ads-submission-file-row:focus-visible { outline: 2px solid #2563eb; }
+        .ads-submission-file-row > i { color: #2563eb; flex-shrink: 0; }
+        .ads-submission-file-row .ds-status-badge { font-size: 10px; padding: 2px 7px; }
+        .ads-submission-file-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
         .ads-permit-batch-note {
             font-size: 11.5px;
             color: #1d4ed8;
@@ -266,7 +261,6 @@
             padding: 3px 8px;
             border-radius: 5px;
         }
-        /* Generate Indorsement button — teal/green accent to stand out from grey secondary buttons */
         .dsd-btn-indorsement {
             display: inline-flex;
             align-items: center;
@@ -281,14 +275,28 @@
             color: #065f46;
             transition: background .15s, border-color .15s;
         }
-        .dsd-btn-indorsement:hover:not(:disabled) {
+        .dsd-btn-indorsement[hidden] { display: none; }
+        .dsd-btn-indorsement:hover {
             background: #d1fae5;
             border-color: #34d399;
         }
-        .dsd-btn-indorsement:disabled {
-            opacity: .45;
-            cursor: not-allowed;
+        .ads-indorsements-dialog { width: min(520px, calc(100vw - 32px)); }
+        .ads-indorsements-heading,
+        .ads-indorsement-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
         }
+        .ads-indorsements-heading { margin-bottom: 12px; }
+        .ads-indorsements-heading h2 { margin: 0; }
+        #adsSavedIndorsementsList { display: grid; gap: 8px; }
+        .ads-indorsement-row {
+            padding: 10px 12px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+        }
+        .ads-indorsement-row small { display: block; margin-top: 3px; color: #64748b; }
 
         /* ── Edit Request badge on cards ── */
         .ds-card-top-row {
@@ -406,32 +414,53 @@
         }
         .ads-edit-req-approved-note i { color: #16a34a; }
 
-        /* ── Status tab strip  (spec §2) ── */
+        .all-docs-shell.ads-page-shell {
+            flex: 1;
+            height: auto;
+            min-height: 0;
+            overflow: auto;
+        }
+        .ads-workspace {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 208px;
+            grid-template-areas: "main activity";
+            align-items: start;
+            gap: 16px;
+        }
+        .ads-workspace-main,
+        .ads-review-activity {
+            min-width: 0;
+            background: #fff;
+            border: 1px solid #dfe6ef;
+            border-radius: 10px;
+        }
+        .ads-workspace-main {
+            grid-area: main;
+            overflow: hidden;
+        }
+
         .ads-tabs-strip {
             display: flex;
             width: 100%;
-            border-bottom: 2px solid #e5e7eb;
-            background: #f9fafb;
-            border-radius: 10px 10px 0 0;
+            padding-inline: 8px;
+            border-bottom: 1px solid #e2e8f0;
             overflow-x: auto;
-            scrollbar-width: none;
+            scrollbar-width: thin;
         }
-        .ads-tabs-strip::-webkit-scrollbar { display: none; }
         .ads-status-tab {
-            flex: 1;
-            min-width: 0;
+            flex: 0 0 auto;
             display: inline-flex;
             align-items: center;
             justify-content: center;
             gap: 6px;
-            padding: 13px 8px;
-            font-size: 12.5px;
+            min-height: 46px;
+            padding: 10px 14px;
+            font-size: 13px;
             font-weight: 600;
             color: #6b7280;
             background: transparent;
             border: none;
-            border-bottom: 3px solid transparent;
-            margin-bottom: -2px;
+            border-bottom: 2px solid transparent;
             cursor: pointer;
             transition: color .15s, border-color .15s, background .15s;
             font-family: inherit;
@@ -439,43 +468,33 @@
             text-align: center;
         }
 
-        /* On narrow screens, 6 equal-width (flex:1) tabs squeeze their
-           labels until they clip/overlap (e.g. "Returned" + "Indorsed to
-           RO" run together). Switch the strip to horizontally-scrollable,
-           content-sized tabs instead of forcing them to share the row. */
-        @media (max-width: 760px) {
-            .ads-tabs-strip {
-                justify-content: flex-start;
-                -webkit-overflow-scrolling: touch;
-            }
-            .ads-status-tab {
-                flex: 0 0 auto;
-                padding: 12px 14px;
-                font-size: 12px;
-            }
-        }
         @media (max-width: 480px) {
+            .ads-tabs-strip {
+                display: grid;
+                grid-template-columns: repeat(4, minmax(0, 1fr));
+                padding-inline: 0;
+            }
             .ads-status-tab {
-                padding: 11px 12px;
-                font-size: 11.5px;
-                gap: 5px;
+                padding: 6px 3px;
+                font-size: 11px;
+                line-height: 1.2;
+                gap: 4px;
+                white-space: normal;
             }
             .ads-tab-badge {
                 min-width: 16px;
                 height: 16px;
-                font-size: 10px;
+                flex: none;
             }
         }
         .ads-status-tab:hover {
             color: #185FA5;
-            background: #eef5fc;
+            background: #f8fafc;
         }
         .ads-status-tab--active {
             color: #185FA5;
             font-weight: 700;
             border-bottom-color: #185FA5;
-            background: #dbeafe;
-            box-shadow: inset 0 -3px 0 #185FA5;
         }
         .ads-tab-badge {
             display: inline-flex;
@@ -485,8 +504,9 @@
             height: 18px;
             padding: 0 5px;
             border-radius: 9px;
-            font-size: 10.5px;
+            font-size: 11px;
             font-weight: 700;
+            font-variant-numeric: tabular-nums;
             background: #185FA5;
             color: #fff;
         }
@@ -515,8 +535,14 @@
             flex-wrap: wrap;
         }
         @media (max-width: 480px) {
+            .ads-tabs-toolbar {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) minmax(0, 116px);
+                gap: 8px;
+                padding-inline: 10px;
+            }
             .ads-tabs-toolbar .all-docs-search-wrap {
-                min-width: 100%;
+                min-width: 0;
             }
             .ads-tabs-toolbar .all-docs-select-row {
                 width: 100%;
@@ -527,7 +553,119 @@
             }
         }
 
-        .ads-tab-content { min-height: 120px; padding-top: 4px; }
+        .ads-workspace .all-docs-empty { min-height: 104px; padding: 14px; }
+        .ads-unified-table thead th {
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: none;
+            letter-spacing: normal;
+            background: #fff;
+        }
+        .ads-unified-table .ads-cal-table-row:nth-child(even):not(:hover) { background: #fff; }
+        .ads-unified-table td:nth-child(3) { white-space: normal; min-width: 172px; }
+        .ads-unified-table td:nth-child(8) { white-space: normal; min-width: 120px; }
+
+        .ads-review-activity {
+            grid-area: activity;
+            padding: 14px 10px 10px;
+        }
+        .ads-review-activity h2 {
+            margin: 0 8px 8px;
+            font-size: 14px;
+            font-weight: 700;
+            color: #1e293b;
+        }
+        .ads-activity-controls { display: grid; gap: 2px; }
+        .ads-activity-button {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto 8px;
+            align-items: center;
+            gap: 8px;
+            min-height: 40px;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            text-align: left;
+            padding: 8px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: #334155;
+            cursor: pointer;
+        }
+        .ads-activity-button::after {
+            content: "";
+            width: 5px;
+            height: 5px;
+            border: solid currentColor;
+            border-width: 1px 1px 0 0;
+            transform: rotate(45deg);
+        }
+        .ads-activity-count {
+            color: #526174;
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+        }
+        .ads-activity-button:hover { background: #f1f5f9; }
+        .ads-activity-button[aria-pressed="true"] {
+            background: #eff6ff;
+            color: #185FA5;
+        }
+        .ads-activity-button[aria-pressed="true"] .ads-activity-count { color: inherit; }
+        .ads-activity-view-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px 16px;
+            padding: 8px 14px;
+            border-bottom: 1px solid #e2e8f0;
+        }
+        .ads-activity-view-header h2 { margin: 0; font-size: 15px; color: #1e293b; }
+        .ads-activity-back {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            min-height: 36px;
+            padding: 4px 8px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            font: inherit;
+            font-size: 13px;
+            color: #185FA5;
+            cursor: pointer;
+        }
+        .ads-activity-back:hover { background: #f1f5f9; }
+        .ads-status-tab:focus-visible,
+        .ads-activity-button:focus-visible,
+        .ads-activity-back:focus-visible {
+            outline: 2px solid #185FA5;
+            outline-offset: -2px;
+        }
+        @media (max-width: 1260px) {
+            .ads-workspace {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-areas: "activity" "main";
+                gap: 12px;
+            }
+            .ads-review-activity { padding: 8px; }
+            .ads-review-activity h2 { margin: 3px 8px; }
+            .ads-activity-controls {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                background: #f6f8fb;
+                border-radius: 6px;
+            }
+            .ads-activity-button {
+                display: flex;
+                min-height: 44px;
+                justify-content: center;
+            }
+            .ads-activity-button::after { display: none; }
+        }
+        @media (max-width: 480px) {
+            .ads-activity-button { font-size: 12px; gap: 4px; padding: 6px 4px; text-align: center; }
+        }
 
         /* ── History tab layout (spec §6) ── */
         .ads-history-layout {
@@ -744,15 +882,6 @@
         }
     </style>
 
-    <!-- ══════════════════════════════════════════════════════
-         RECORDS MODAL — missing base styles (overlay/shell/header/footer),
-         mirroring the existing working .ds-overlay / .dsd-modal pattern.
-         These were never carried over when the modal markup was copied
-         from checklist.html, which is why "Generate Indorsement" appeared
-         to do nothing — the overlay rendered with position:static and a
-         transparent background, pushed below the page fold instead of
-         showing as a centered modal.
-    ══════════════════════════════════════════════════════ -->
     <style>
         .records-modal-overlay {
             display: none;
@@ -863,29 +992,6 @@
             #ind_leftPanel, #ind_rightPanel { width: 100%; border-right: none; }
         }
 
-        .ind-step-header {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: .6px;
-            color: #6b7280;
-            margin-bottom: 8px;
-            text-transform: uppercase;
-        }
-        .ind-step-badge {
-            width: 18px; height: 18px;
-            border-radius: 50%;
-            background: #0369a1;
-            color: #fff;
-            font-size: 11px;
-            font-weight: 700;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-        }
         .ind-label {
             display: block;
             font-size: 11px;
@@ -907,27 +1013,6 @@
         }
         .ind-input:focus { outline: none; border-color: #93c5fd; box-shadow: 0 0 0 3px rgba(147,197,253,.35); }
 
-        .ind-level-checkboxes {
-            display: grid;
-            gap: 4px;
-            padding: 6px;
-            border: 1.5px solid #e5e7eb;
-            border-radius: 8px;
-            background: #fff;
-        }
-        .ind-level-checkbox {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 8px;
-            border-radius: 6px;
-            color: #334155;
-            font-size: 12px;
-            cursor: pointer;
-        }
-        .ind-level-checkbox:hover { background: #f8fafc; }
-        .ind-level-checkbox input { width: 15px; height: 15px; margin: 0; accent-color: #2563eb; flex: 0 0 auto; }
-
         #ind_preview {
             flex: 1;
             min-height: 0;
@@ -936,22 +1021,27 @@
             border-radius: 10px;
             background: #fff;
         }
+        #ind_savedLetterBody:focus {
+            outline: 2px solid #93c5fd;
+            outline-offset: 4px;
+            border-radius: 2px;
+        }
+        #ind_msg { margin: 0 20px 10px; }
     </style>
 
     <!-- ══════════════════════════════════════════════════════
          INDORSEMENT MODAL — copied from checklist.html
     ══════════════════════════════════════════════════════ -->
-    <div class="records-modal-overlay" id="indorsementModalOverlay" onclick="closeIndorsementModal(event)">
+    <div class="records-modal-overlay" id="indorsementModalOverlay" onclick="closeIndorsementModal(event)" onkeydown="if(event.key === 'Escape') closeIndorsementModal()">
 
-        <div class="records-modal" id="indorsementModal">
+        <div class="records-modal" id="indorsementModal" role="dialog" aria-modal="true" aria-labelledby="ind_modalTitle">
 
             <!-- Header -->
             <div class="records-modal-header" style="padding:16px 20px 14px; flex-shrink:0;">
                 <div class="records-modal-title" style="font-size:14px;gap:8px;min-width:0;flex:1;">
                     <span id="ind_modalTitle"
                         style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;display:inline-block;">
-                        <i class="fa-solid fa-file-signature" style="margin-right:6px;color:#0369a1;"></i>Generate
-                        Indorsement Letter
+                        Saved Indorsement
                     </span>
                 </div>
                 <button class="records-modal-close" onclick="closeIndorsementModal()" title="Close">
@@ -975,86 +1065,21 @@
                 <!-- LEFT PANEL -->
                 <div id="ind_leftPanel">
 
-                    <!-- STEP 1: Type Selector -->
-                    <div>
-                        <div class="ind-step-header">
-                            <span class="ind-step-badge">1</span>
-                            INDORSEMENT TYPE
-                        </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                            <button id="ind_typeBtn_school_calendar" onclick="_indSetType('school_calendar')" style="padding:10px;border-radius:10px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;text-align:left;line-height:1.4;">
-                                <i class="fa-solid fa-calendar-days" style="display:block;font-size:15px;margin-bottom:4px;"></i>School Calendar
-                            </button>
-                            <button id="ind_typeBtn_tuition_increase" onclick="_indSetType('tuition_increase')" style="padding:10px;border-radius:10px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;text-align:left;line-height:1.4;">
-                                <i class="fa-solid fa-arrow-trend-up" style="display:block;font-size:15px;margin-bottom:4px;"></i>Tuition Fee Increase
-                            </button>
-                            <button id="ind_typeBtn_no_increase" onclick="_indSetType('no_increase')" style="padding:10px;border-radius:10px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;text-align:left;line-height:1.4;">
-                                <i class="fa-solid fa-minus-circle" style="display:block;font-size:15px;margin-bottom:4px;"></i>No Increase
-                            </button>
-                            <button id="ind_typeBtn_school_permit" onclick="_indSetType('school_permit')" style="padding:10px;border-radius:10px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;text-align:left;line-height:1.4;">
-                                <i class="fa-solid fa-id-card" style="display:block;font-size:15px;margin-bottom:4px;"></i>School Permit
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- STEP 2+: Fields (hidden until type chosen) -->
                     <div id="ind_fieldsSection" style="display:none;flex-direction:column;gap:14px;">
 
-                        <!-- Indorsement Number -->
-                        <div>
-                            <div class="ind-step-header">
-                                <span class="ind-step-badge">2</span>
-                                INDORSEMENT NUMBER
-                            </div>
-                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                <button id="ind_numBtn1" onclick="_indSelectNum(1)" style="flex:1;min-width:48px;padding:8px 4px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #bae6fd;background:#f0f9ff;color:#0369a1;font-family:inherit;transition:all .15s;">1st</button>
-                                <button id="ind_numBtn2" onclick="_indSelectNum(2)" style="flex:1;min-width:48px;padding:8px 4px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;">2nd</button>
-                                <button id="ind_numBtn3" onclick="_indSelectNum(3)" style="flex:1;min-width:48px;padding:8px 4px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;">3rd</button>
-                                <button id="ind_numBtn4" onclick="_indSelectNum(4)" style="flex:1;min-width:48px;padding:8px 4px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;">4th</button>
-                                <button id="ind_numBtn5" onclick="_indSelectNum(5)" style="flex:1;min-width:48px;padding:8px 4px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;">5th</button>
-                                <button id="ind_numBtn6" onclick="_indSelectNum(6)" style="flex:1;min-width:48px;padding:8px 4px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e5e7eb;background:#fff;color:#6b7280;font-family:inherit;transition:all .15s;">6th</button>
-                            </div>
-                            <input type="hidden" id="ind_numberSelect" value="1" />
-                        </div>
-
-                        <!-- Flow note -->
-                        <div id="ind_flowNote" style="font-size:11px;line-height:1.6;padding:9px 12px;border-radius:8px;background:#f0f9ff;border:1px solid #bae6fd;color:#0369a1;"></div>
-
-                        <!-- School Search -->
-                        <div id="ind_schoolSearchRow">
-                            <label class="ind-label">SELECT SCHOOL</label>
-                            <div style="position:relative;">
-                                <input id="ind_schoolSearch" type="text" class="ind-input" style="padding-right:36px;"
-                                    placeholder="Search private school name…" autocomplete="off"
-                                    oninput="_indFilterSchools(this.value)" onfocus="_indShowSchoolDropdown()"
-                                    onblur="setTimeout(_indHideSchoolDropdown,180)" />
-                                <i class="fa-solid fa-magnifying-glass" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--color-text-secondary);font-size:13px;pointer-events:none;"></i>
-                                <div id="ind_schoolDropdown" style="display:none;position:absolute;top:calc(100%+4px);left:0;right:0;background:var(--color-background-primary,#fff);border:1px solid var(--color-border-tertiary,#e5e7eb);border-radius:8px;max-height:200px;overflow-y:auto;z-index:9999;box-shadow:0 4px 16px rgba(0,0,0,.10);"></div>
-                            </div>
-                            <p style="font-size:11px;color:var(--color-text-secondary);margin:5px 0 0;">Selecting a school auto-fills name &amp; address.</p>
-                            <div id="ind_savedBadge" style="display:none;margin-top:6px;font-size:11px;padding:5px 10px;border-radius:6px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;"></div>
-                        </div>
+                        <input type="hidden" id="ind_numberSelect" value="1" />
 
                         <!-- School Name -->
                         <div>
                             <label class="ind-label">SCHOOL NAME <span style="color:#ef4444;">*</span></label>
                             <input id="ind_schoolName" type="text" class="ind-input"
                                 placeholder="e.g. OUR LADY OF GUADALUPE SCHOOL OF BALIWAG, INC."
-                                oninput="indClearMsg();_indUpdatePreview();_indUpdateSaveButtonState()" />
+                                oninput="indClearMsg();_indUpdatePreview()" />
                         </div>
 
-                        <!-- Level -->
-                        <div id="ind_levelRow">
-                            <label class="ind-label">LEVEL <span style="color:#ef4444;">*</span></label>
-                            <div id="ind_levelOptions" class="ind-level-checkboxes" role="group" aria-label="Select school levels">
-                                <label class="ind-level-checkbox"><input type="checkbox" value="preschool" onchange="indClearMsg();_indUpdateLevelFromSelect()"><span>Preschool Course</span></label>
-                                <label class="ind-level-checkbox"><input type="checkbox" value="kindergarten" onchange="indClearMsg();_indUpdateLevelFromSelect()"><span>Kindergarten Course</span></label>
-                                <label class="ind-level-checkbox"><input type="checkbox" value="elem" onchange="indClearMsg();_indUpdateLevelFromSelect()"><span>Elementary Course</span></label>
-                                <label class="ind-level-checkbox"><input type="checkbox" value="jhs" onchange="indClearMsg();_indUpdateLevelFromSelect()"><span>Junior High School Course</span></label>
-                                <label class="ind-level-checkbox"><input type="checkbox" value="shs" onchange="indClearMsg();_indUpdateLevelFromSelect()"><span>Senior High School Course</span></label>
-                            </div>
-                            <input id="ind_level" type="hidden" />
-                            <p style="font-size:11px;color:var(--color-text-secondary);margin:5px 0 0;">Check every level covered by this indorsement.</p>
+                        <div>
+                            <label class="ind-label" for="ind_level">LEVEL OR COURSE</label>
+                            <input id="ind_level" type="text" class="ind-input" oninput="indClearMsg();_indUpdatePreview()" />
                         </div>
 
                         <!-- Address -->
@@ -1134,9 +1159,6 @@
                             </div>
                         </div>
 
-                        <!-- Message -->
-                        <div id="ind_msg" style="display:none;"></div>
-
                     </div><!-- /ind_fieldsSection -->
 
                 </div><!-- /LEFT PANEL -->
@@ -1146,24 +1168,22 @@
                     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;flex-shrink:0;">
                         <div>
                             <div style="font-size:11px;font-weight:700;letter-spacing:.8px;color:var(--color-text-secondary);">LETTER PREVIEW</div>
-                            <div style="font-size:11px;color:var(--color-text-secondary);margin-top:2px;">Click to edit. Changes included in .docx.</div>
+                            <div style="font-size:11px;color:var(--color-text-secondary);margin-top:2px;">Click the letter body to edit its wording.</div>
                         </div>
                         <span style="font-size:10.5px;padding:3px 9px;background:#fefce8;border:1px solid #fde047;color:#854d0e;border-radius:6px;font-weight:600;white-space:nowrap;">
                             <i class="fa-solid fa-pen-to-square" style="margin-right:3px;"></i>Editable
                         </span>
                     </div>
-                    <div id="ind_preview" contenteditable="true" spellcheck="false">
-                        <span style="color:var(--color-text-secondary);font-style:italic;padding:24px 28px;display:flex;align-items:center;justify-content:center;height:100%;font-size:12px;text-align:center;">
-                            Select an indorsement type to begin…
-                        </span>
-                    </div>
+                    <div id="ind_preview" spellcheck="false"></div>
                 </div><!-- /RIGHT PANEL -->
 
             </div><!-- /body wrapper -->
 
+            <div id="ind_msg" role="status" style="display:none;"></div>
+
             <!-- Footer -->
             <div id="ind_footer" class="records-modal-footer" style="padding:12px 20px;justify-content:space-between;gap:8px;flex-shrink:0;border-top:1px solid var(--color-border-tertiary,#e5e7eb);">
-                <button class="btn btn-secondary" onclick="closeIndorsementModal()">Cancel</button>
+                <button class="btn btn-secondary" onclick="closeIndorsementModal()">Back to Saved Indorsements</button>
                 <div id="ind_footerActions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                     <button class="btn" id="ind_saveBtn" onclick="saveIndorsement()" disabled style="padding:9px 16px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;border:1.5px solid #bbf7d0;background:#f0fdf4;color:#166534;font-family:inherit;transition:all .15s;opacity:.5;display:flex;align-items:center;gap:6px;">
                         <i class="fa-solid fa-floppy-disk"></i><span>Save</span>
@@ -1179,8 +1199,9 @@
 
     <script src="js/config.js?v3"></script>
     <script src="js/permissions.js?v6"></script>
-    <script src="js/indorsement-generator.js?v15"></script>
-    <script src="js/documents-submitted-all.js?v46"></script>
+    <script src="js/notifications.js?v7"></script>
+    <script src="js/indorsement-generator.js?v16"></script>
+    <script src="js/documents-submitted-all.js?v57"></script>
 
     <!-- Tab switcher for mobile indorsement modal -->
     <script>

@@ -35,6 +35,7 @@ require_once dirname(__DIR__) . '/config/security.php';
 require_once __DIR__ . '/ocr_api_client.php';
 setCorsHeaders();
 setSecurityHeaders();
+handlePreflight();
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
@@ -156,6 +157,14 @@ function jsonSuccess(string $text, array $pages = [], array $scanQuality = []): 
 // ─── Validation ──────────────────────────────────────────────────────────────
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     jsonError('Only POST requests are accepted.', 405);
+}
+
+require_once dirname(__DIR__) . '/config/database.php';
+require_once dirname(__DIR__) . '/config/auth_middleware.php';
+$user = authenticate('sdo_personnel');
+if (!$user || !hasPermission('checklist', $user)) {
+    http_response_code($user ? 403 : 401);
+    jsonError($user ? 'Access denied.' : 'Please sign in.', $user ? 403 : 401);
 }
 if (empty($_FILES['document'])) {
     jsonError('No file uploaded. Use field name "document".');

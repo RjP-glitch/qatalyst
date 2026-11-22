@@ -26,6 +26,9 @@ let _indSelectedPrivateSchoolId = null;
 let _indSubmissionEligibility = null;
 let _indEligibilityRequestSeq = 0;
 let _indCurrentCalendarLevels = [];
+let _indSavedEditor = null;
+let _indSavedBodyText = null;
+let _indSavedEditorBusy = false;
 
 const _indTypeMeta = {
     school_calendar: {
@@ -653,8 +656,8 @@ function _indFormatDate(val) {
 function _indTodayFormatted() {
     return new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 }
-function _indRefNum() {
-    const n = new Date();
+function _indRefNum(letterDate = '') {
+    const n = letterDate ? new Date(letterDate + 'T00:00:00') : new Date();
     return String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0') + '-' + n.getFullYear();
 }
 function _indSetVal(id, val) {
@@ -720,10 +723,14 @@ function _indComposeParagraphNoIncrease(schoolName, address, sy, level) {
     };
 }
 
-function _indComposeParagraphSchoolPermit(schoolName, address, sy, level) {
+function _indComposeParagraphSchoolPermit(schoolName, address, sy, level, applicationType = '') {
     const base        = 'Respectfully forwarded to the Regional Director, DepEd, Region III, Government Center, Maimpis, City of San Fernando, Pampanga (Attention: Quality Assurance Division), the herein application of the School Principal, ';
     const afterSchool = ', located at ' + address + ', this Schools Division, on the approval of the ';
-    const renewalBold = 'Renewal of Permit';
+    const renewalBold = ({
+        new_school: 'application for Government Authority to Operate',
+        recognition: 'application for Government Recognition',
+        new_course: 'application for a New Course or Program',
+    })[applicationType] || 'Renewal of Permit';
     const levelText   = (level || '').trim();
     const levelPart   = levelText ? (' for ' + levelText + ',') : '';
     const afterBold   = levelPart + ' School Year ' + (sy || '____-____') + ', with full compliance to the requirements, for notation.';
@@ -738,6 +745,8 @@ function _indComposeParagraphSchoolPermit(schoolName, address, sy, level) {
 ══════════════════════════════════════════════════════ */
 
 async function openIndorsementModal(prefill) {
+    if (prefill?.savedIndorsement) return _indOpenSavedEditor(prefill);
+
     const todayISO = new Date().toISOString().slice(0, 10);
     _indCurrentType      = null;
     _indSelectedSchoolId = null;
@@ -890,12 +899,106 @@ function closeIndorsementModal(e) {
 }
 
 function _closeIndorsementModalDirect() {
+    if (_indSavedEditorBusy) return;
+    const onClose = _indSavedEditor?.onClose;
+    _indSavedEditor = null;
+    _indSavedBodyText = null;
     const overlay = document.getElementById('indorsementModalOverlay');
     if (overlay) {
         overlay.classList.remove('open');
         overlay.style.display = 'none';
     }
     document.body.style.overflow = '';
+    onClose?.();
+}
+
+const _indSavedFields = {
+    school_name: 'ind_schoolName',
+    address: 'ind_address',
+    school_year: 'ind_sy',
+    level: 'ind_level',
+    letter_date: 'ind_letterDate',
+    sig_name: 'ind_sigName',
+    sig_position: 'ind_sigPosition',
+    total_days: 'ind_days',
+    start_date: 'ind_startDate',
+    end_date: 'ind_endDate',
+};
+
+function _indLegacyBody(letter) {
+    const text = _indNormalizePreviewText(letter.preview_text);
+    if (!text) return null;
+    const lines = text.split('\n');
+    const header = lines.findIndex(line => /^\s*\d+(st|nd|rd|th) indorsement\s*$/i.test(line));
+    if (header < 0) return text;
+    const afterHeader = lines.slice(header + 1);
+    const dateIndex = afterHeader.findIndex(line => line.trim());
+    const content = afterHeader.slice(dateIndex + 1);
+    const name = String(letter.sig_name || '').trim().toUpperCase();
+    const signatory = name ? content.findIndex(line => line.trim().toUpperCase() === name) : -1;
+    if (signatory >= 0) return content.slice(0, signatory).join('\n').trim();
+    return _indParseManualPreview([lines[header], afterHeader[dateIndex], ...content].join('\n')).bodyLines.join('\n').trim();
+}
+
+function _indOpenSavedEditor(editor) {
+    const letter = editor.savedIndorsement;
+    _indSavedEditor = editor;
+    _indSavedBodyText = letter.body_text || _indLegacyBody(letter);
+    _indCurrentType = _indNormalizeType(letter.type);
+    _indSetVal('ind_numberSelect', letter.ind_number);
+    _indPopulateSchoolYearOptions(letter.school_year || '');
+    for (const [field, id] of Object.entries(_indSavedFields)) {
+        _indSetVal(id, field === 'school_year' ? _indNormalizeSY(letter[field]) : letter[field] ?? '');
+    }
+    document.getElementById('ind_modalTitle').textContent = `${_indOrdinal(letter.ind_number)} Indorsement`;
+    document.getElementById('ind_fieldsSection').style.display = 'flex';
+    document.getElementById('ind_calendarFields').style.display = _indCurrentType === 'school_calendar' ? '' : 'none';
+    document.getElementById('ind_signatoryWrap').style.display = 'none';
+    _indSetVal('ind_personnelSearch', '');
+    _indHidePersonnelDropdown();
+    document.getElementById('ind_changeSignatoryBtn').innerHTML = '<i class="fa-solid fa-user-pen"></i> Change Signatory Name';
+    document.getElementById('ind_saveBtn').disabled = false;
+    document.getElementById('ind_saveBtn').style.opacity = '1';
+    document.getElementById('ind_saveBtn').textContent = 'Save Changes';
+    indClearMsg();
+    _indSwitchTab('fields');
+
+    const overlay = document.getElementById('indorsementModalOverlay');
+    overlay.style.display = 'flex';
+    overlay.style.zIndex = '3000';
+    overlay.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    _indUpdatePreview();
+    overlay.querySelector('.records-modal-close')?.focus();
+    _indLoadPersonnel();
+}
+
+function _indCalendarLetterLevels() {
+    if (!_indSavedEditor) return _indGetSelectedLevelLabels();
+    return (document.getElementById('ind_level')?.value || '').split(/\s*\+\s*/).map(level => level.trim()).filter(Boolean);
+}
+
+async function _indSaveEditedLetter() {
+    if (_indSavedEditorBusy) return;
+    const fields = Object.fromEntries(Object.entries(_indSavedFields)
+        .map(([field, id]) => [field, (document.getElementById(id)?.value || '').trim()]));
+    fields.body_text = _indSavedBodyText ?? '';
+    const body = document.getElementById('ind_savedLetterBody');
+    if (!body?.innerText.trim()) {
+        _indShowMsg('Enter the letter body before saving.');
+        return;
+    }
+    const saveButton = document.getElementById('ind_saveBtn');
+    const downloadButton = document.getElementById('ind_downloadBtn');
+    _indSavedEditorBusy = saveButton.disabled = downloadButton.disabled = true;
+    try {
+        await _indSavedEditor.onSave(fields);
+        _indShowMsg('Indorsement changes saved.', 'success');
+    } catch (error) {
+        _indShowMsg(error.message || 'Could not save indorsement changes.');
+    } finally {
+        _indSavedEditorBusy = saveButton.disabled = downloadButton.disabled = false;
+    }
 }
 
 /* ══════════════════════════════════════════════════════
@@ -1052,21 +1155,20 @@ function _indUpdatePreview() {
     const indNum         = document.getElementById('ind_numberSelect')?.value || '1';
     const meta           = _indTypeMeta[_indCurrentType];
 
-    const headerLabels   = { '1':'1st Indorsement','2':'2nd Indorsement','3':'3rd Indorsement','4':'4th Indorsement','5':'5th Indorsement','6':'6th Indorsement' };
-    const headerLabel    = headerLabels[indNum] || '1st Indorsement';
+    const headerLabel    = _indOrdinal(indNum) + ' Indorsement';
 
     let bodyHTML = '';
     if (_indCurrentType === 'no_increase') {
         const level = (document.getElementById('ind_level')?.value || '').trim() || '[Level]';
         const { rich } = _indComposeParagraphNoIncrease(schoolName, address, sy, level);
-        bodyHTML = rich.before + `<strong>${rich.schoolBold}</strong>` + rich.afterSchool + `<strong>${rich.noIncreaseBold}</strong>` + rich.afterBold;
+        bodyHTML = _indEscapeHtml(rich.before) + `<strong>${_indEscapeHtml(rich.schoolBold)}</strong>` + _indEscapeHtml(rich.afterSchool) + `<strong>${_indEscapeHtml(rich.noIncreaseBold)}</strong>` + _indEscapeHtml(rich.afterBold);
     } else if (_indCurrentType === 'school_permit') {
         const level = (document.getElementById('ind_level')?.value || '').trim();
-        const { rich } = _indComposeParagraphSchoolPermit(schoolName, address, sy, level);
-        bodyHTML = rich.before + `<strong>${rich.schoolBold}</strong>` + rich.afterSchool + `<strong>${rich.noIncreaseBold}</strong>` + rich.afterBold;
+        const { rich } = _indComposeParagraphSchoolPermit(schoolName, address, sy, level, _indSavedEditor?.savedIndorsement.permit_application_type);
+        bodyHTML = _indEscapeHtml(rich.before) + `<strong>${_indEscapeHtml(rich.schoolBold)}</strong>` + _indEscapeHtml(rich.afterSchool) + `<strong>${_indEscapeHtml(rich.noIncreaseBold)}</strong>` + _indEscapeHtml(rich.afterBold);
     } else if (_indCurrentType === 'tuition_increase') {
         const { rich } = _indComposeParagraphTuition(schoolName, address, sy, document.getElementById('ind_level')?.value || '');
-        bodyHTML = rich.before + `<strong>${rich.schoolBold}</strong>` + rich.afterSchool;
+        bodyHTML = _indEscapeHtml(rich.before) + `<strong>${_indEscapeHtml(rich.schoolBold)}</strong>` + _indEscapeHtml(rich.afterSchool);
     } else {
         // school_calendar — FIX: uses updated _indComposeParagraph (no levelText arg)
         const totalDays = (document.getElementById('ind_days')?.value      || '').trim();
@@ -1074,15 +1176,19 @@ function _indUpdatePreview() {
         const rawEnd    =  document.getElementById('ind_endDate')?.value   || '';
         const startFmt  = _indFormatDate(rawStart) || '';
         const endFmt    = _indFormatDate(rawEnd)   || '';
-        const { rich }  = _indComposeParagraph(schoolName, address, sy, totalDays, startFmt, endFmt, _indGetSelectedLevelLabels());
+        const { rich }  = _indComposeParagraph(schoolName, address, sy, totalDays, startFmt, endFmt, _indCalendarLetterLevels());
         bodyHTML =
-            rich.before +
-            `<strong>${rich.schoolBold}</strong>` +
-            rich.afterSchoolBeforeLevel +
-            rich.afterLevel +
-            (rich.daysBold ? `<strong>${rich.daysBold}</strong>` : '');
+            _indEscapeHtml(rich.before) +
+            `<strong>${_indEscapeHtml(rich.schoolBold)}</strong>` +
+            _indEscapeHtml(rich.afterSchoolBeforeLevel) +
+            _indEscapeHtml(rich.afterLevel) +
+            (rich.daysBold ? `<strong>${_indEscapeHtml(rich.daysBold)}</strong>` : '');
     }
 
+    if (_indSavedEditor && _indSavedBodyText !== null) bodyHTML = _indEscapeHtml(_indSavedBodyText);
+    const editableBody = _indSavedEditor
+        ? 'id="ind_savedLetterBody" contenteditable="plaintext-only" role="textbox" aria-label="Letter body" aria-multiline="true"'
+        : '';
     const accentColor = meta?.color || '#0369a1';
     const html = `
 <div style="font-family:'Bookman Old Style',Georgia,serif;font-size:12px;line-height:1.8;color:#1a1a1a;background:#fff;padding:24px 28px;border-radius:4px;min-height:200px;">
@@ -1097,12 +1203,12 @@ function _indUpdatePreview() {
         <strong style="font-size:13px;text-transform:uppercase;letter-spacing:.5px;">${headerLabel}</strong>
     </div>
     <div style="text-align:center;font-size:12px;margin-bottom:18px;color:#374151;">${letterFormatted}</div>
-    <div style="text-indent:2em;text-align:justify;margin-bottom:28px;font-size:12px;">${bodyHTML}</div>
+    <div ${editableBody} style="text-indent:2em;text-align:justify;margin-bottom:28px;font-size:12px;white-space:pre-wrap;">${bodyHTML}</div>
     <div style="display:flex;justify-content:flex-end;margin-top:16px;">
         <div style="text-align:center;min-width:220px;">
             <div style="height:32px;"></div>
-            <div style="font-weight:700;font-size:12px;text-decoration:underline;">${sigName}</div>
-            <div style="font-size:11.5px;">${sigPos}</div>
+            <div style="font-weight:700;font-size:12px;text-decoration:underline;">${_indEscapeHtml(sigName)}</div>
+            <div style="font-size:11.5px;">${_indEscapeHtml(sigPos)}</div>
             <div style="font-size:11px;color:#6b7280;">Office of the Schools Division Superintendent</div>
         </div>
     </div>
@@ -1113,6 +1219,10 @@ function _indUpdatePreview() {
 </div>`;
 
     _indSetPreviewHtml(html);
+    if (_indSavedEditor) {
+        const body = document.getElementById('ind_savedLetterBody');
+        body.addEventListener('input', () => { _indSavedBodyText = body.innerText.trim(); });
+    }
 }
 
 /* ══════════════════════════════════════════════════════
@@ -1143,6 +1253,7 @@ function _indShowMsg(text, type) {
 ══════════════════════════════════════════════════════ */
 
 function _indUpdateSaveButtonState() {
+    if (_indSavedEditor) return;
     const btn = document.getElementById('ind_saveBtn');
     if (!btn) return;
     const hasSchool = !!document.getElementById('ind_schoolName')?.value?.trim();
@@ -1157,6 +1268,7 @@ function _indUpdateSaveButtonState() {
 }
 
 async function saveIndorsement() {
+    if (_indSavedEditor) return _indSaveEditedLetter();
     if (!_indCurrentType) { _indShowMsg('Please select an indorsement type first.'); return; }
 
     // FIX: normalize one more time right before saving, so a mismatched
@@ -1350,6 +1462,7 @@ function _indBuildBodyRunsFromLines(lines, TextRunCtor, options) {
 }
 
 async function generateStandaloneIndorsement() {
+    if (_indSavedEditorBusy) return;
     if (!_indCurrentType) { _indShowMsg('Please select an indorsement type first.'); return; }
 
     const schoolName = (document.getElementById('ind_schoolName')?.value || '').trim().toUpperCase();
@@ -1368,20 +1481,19 @@ async function generateStandaloneIndorsement() {
     const letterFormatted = _indFormatDate(rawLetter) || _indTodayFormatted();
     const totalDaysForBold = (document.getElementById('ind_days')?.value || '').trim();
     const indNum  = document.getElementById('ind_numberSelect')?.value || '1';
-    const headerLabels = { '1':'1st Indorsement','2':'2nd Indorsement','3':'3rd Indorsement','4':'4th Indorsement','5':'5th Indorsement','6':'6th Indorsement' };
-    const headerLabel  = headerLabels[indNum] || '1st Indorsement';
+    const headerLabel  = _indOrdinal(indNum) + ' Indorsement';
 
     let rich, fileLabel;
 
     if (_indCurrentType === 'no_increase') {
         const level = (document.getElementById('ind_level')?.value || '').trim();
-        if (!level) { _indShowMsg('Level is required for No Increase indorsement.'); return; }
+        if (!level && !_indSavedBodyText) { _indShowMsg('Level is required for No Increase indorsement.'); return; }
         rich      = _indComposeParagraphNoIncrease(schoolName, address, sy, level).rich;
         fileLabel = 'NoIncrease';
 
     } else if (_indCurrentType === 'school_permit') {
         const level = (document.getElementById('ind_level')?.value || '').trim();
-        rich      = _indComposeParagraphSchoolPermit(schoolName, address, sy, level).rich;
+        rich      = _indComposeParagraphSchoolPermit(schoolName, address, sy, level, _indSavedEditor?.savedIndorsement.permit_application_type).rich;
         fileLabel = 'SchoolPermit';
 
     } else if (_indCurrentType === 'tuition_increase') {
@@ -1395,13 +1507,20 @@ async function generateStandaloneIndorsement() {
         const rawEnd    =  document.getElementById('ind_endDate')?.value   || '';
         const startFmt  = _indFormatDate(rawStart) || '';
         const endFmt    = _indFormatDate(rawEnd)   || '';
-        rich      = _indComposeParagraph(schoolName, address, sy, totalDays, startFmt, endFmt, _indGetSelectedLevelLabels()).rich;
+        rich      = _indComposeParagraph(schoolName, address, sy, totalDays, startFmt, endFmt, _indCalendarLetterLevels()).rich;
         fileLabel = 'SchoolCalendar';
     }
 
-    const manualPreviewText = _indGetManualPreviewText();
+    const manualPreviewText = _indSavedEditor ? '' : _indGetManualPreviewText();
+    if (_indSavedEditor && !document.getElementById('ind_savedLetterBody')?.innerText.trim()) {
+        _indShowMsg('Enter the letter body before downloading.');
+        return;
+    }
 
     const btn = document.getElementById('ind_downloadBtn');
+    const savedEditor = _indSavedEditor;
+    const saveBtn = document.getElementById('ind_saveBtn');
+    if (savedEditor) _indSavedEditorBusy = saveBtn.disabled = true;
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generating…'; }
 
     try {
@@ -1567,7 +1686,11 @@ async function generateStandaloneIndorsement() {
         let finalSigPos      = sigPos;
         let finalSigOffice   = 'Office of the Schools Division Superintendent';
 
-        if (manualPreviewText) {
+        if (_indSavedEditor && _indSavedBodyText) {
+            bodyChildren = _indBuildBodyRunsFromLines(_indSavedBodyText.split('\n'), TextRun, {
+                schoolName, emphasizeDays: _indCurrentType === 'school_calendar', totalDays: totalDaysForBold, manualBoldPhrases: [],
+            });
+        } else if (manualPreviewText) {
             const parsed           = _indParseManualPreview(manualPreviewText);
             const manualBoldPhrases = _indGetPreviewBoldPhrases();
             if (parsed.header)    finalHeaderLabel = parsed.header;
@@ -1636,7 +1759,7 @@ async function generateStandaloneIndorsement() {
                     new Paragraph({ children: [] }),
                     new Paragraph({ children: [new TextRun({ text: 'SGOD-SMME-PRIVATESCHOOL', size: 16, font: 'Bookman Old Style', color: '374151' })] }),
                     new Paragraph({ children: [new TextRun({ text: _indCurrentType === 'school_calendar' ? 'School Calendar' : _indCurrentType === 'tuition_increase' ? 'Tuition Fee Increase' : _indCurrentType === 'school_permit' ? 'School Permit' : 'No Increase of Tuition Fee', size: 16, font: 'Bookman Old Style', color: '374151' })] }),
-                    new Paragraph({ children: [new TextRun({ text: _indRefNum(), size: 16, font: 'Bookman Old Style', color: '374151' })] }),
+                    new Paragraph({ children: [new TextRun({ text: _indRefNum(savedEditor ? rawLetter : ''), size: 16, font: 'Bookman Old Style', color: '374151' })] }),
                 ],
             }],
         });
@@ -1647,18 +1770,19 @@ async function generateStandaloneIndorsement() {
         a.href     = url;
         const safeName = schoolName.replace(/[^a-zA-Z0-9 ]/g, '').trim().replace(/\s+/g, '_');
         const safeSY   = sy.replace(/[-–]/g, '_');
-        const ordinals = { 1:'1st', 2:'2nd', 3:'3rd', 4:'4th', 5:'5th', 6:'6th' };
-        a.download = `Indorsement_${ordinals[indNum] || indNum + 'th'}_${fileLabel}_${safeName}_SY${safeSY}.docx`;
+        a.download = `Indorsement_${_indOrdinal(indNum)}_${fileLabel}_${safeName}_SY${safeSY}.docx`;
         a.click();
         URL.revokeObjectURL(url);
 
         if (typeof showToast === 'function') showToast('Indorsement letter downloaded!', 'success');
-        _closeIndorsementModalDirect();
+        if (!_indSavedEditor) _closeIndorsementModalDirect();
+        else _indShowMsg('Indorsement downloaded.', 'success');
 
     } catch (err) {
         console.error('Indorsement generation error:', err);
         _indShowMsg('Failed to generate letter: ' + err.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-file-word"></i> Download .docx'; }
+        if (savedEditor) _indSavedEditorBusy = saveBtn.disabled = false;
     }
 }

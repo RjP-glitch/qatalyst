@@ -53,12 +53,11 @@ The system supports two parallel evaluation workflows:
 | **Frontend** | HTML / CSS / JavaScript | Vanilla (no SPA framework), per-page JS controllers |
 | **Web Server** | Apache (XAMPP) | With `.htaccess` support for API routing |
 | **PHP Libraries** | PHPMailer 7.x | Email via Gmail SMTP |
-| | PhpSpreadsheet 4.x | Excel file import/parsing |
+| | PhpSpreadsheet 5.x | Excel file import/parsing |
 | | Smalot PdfParser 2.x | PDF text extraction for checklist scanning |
 | | PhpWord 1.x | Word document parsing |
 | | Tesseract OCR 2.x | OCR text extraction from images |
 | **Node.js** | Express 5.x + `docx` 9.x | DOCX report generation (runs as a separate service) |
-| **AI** | OpenAI GPT API | AI-powered feedback summarization |
 | **Package Management** | Composer (PHP), npm (Node.js) | Dependency management |
 | **Fonts** | Google Fonts | Outfit, Plus Jakarta Sans |
 | **Icons** | Font Awesome 6.5 | UI iconography |
@@ -72,7 +71,7 @@ The system supports two parallel evaluation workflows:
 - **Composer** — PHP dependency manager
 - **npm** — Node.js package manager
 - **Gmail Account** — with App Password for SMTP email sending
-- **AI provider keys** — for AI feedback features (`GROQ_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_KEY` / `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`)
+- **AI provider keys** — for Checklist AI analysis (`GROQ_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_KEY` / `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`)
 
 ---
 
@@ -235,7 +234,6 @@ qatalyst/
 │   ├── evaluation_monitoring.php # Participation tracking & reminders
 │   ├── export_report.php         # DOCX report generation trigger
 │   ├── export-responses.php      # CSV export of evaluation responses
-│   ├── feedback_ai.php           # OpenAI feedback summarization
 │   ├── forgot-password.php       # Password reset flow
 │   ├── login.php                 # User authentication
 │   ├── logout.php                # Session termination
@@ -605,7 +603,7 @@ Located in `config/security.php`:
 
 ### 7.6 Password Reset Flow
 
-1. User requests reset via `POST /api/forgot-password.php`
+1. User requests reset via `POST /api/forgot-password.php`. The response uses the same message for registered and unregistered addresses. Requests are limited to one per email per minute and 20 per source IP per 15 minutes.
 2. System generates a 6-digit code, stores in `password_reset_tokens` (15-minute expiry)
 3. Code sent to user's email via PHPMailer/Gmail SMTP
 4. User submits code + new password to complete reset
@@ -656,7 +654,7 @@ All API endpoints are located in the `api/` directory. Responses are JSON unless
 #### `POST /api/forgot-password.php` — Request Password Reset
 - **Auth Required:** No
 - **Body:** `{ "email": string }`
-- **Response:** `{ "success": true, "message": "Reset code sent" }`
+- **Response:** A generic message and an opaque token for the verification step. Requests over the limit return HTTP 429.
 
 #### `POST /api/verify-reset-code.php` — Verify Reset Code
 - **Auth Required:** No
@@ -1136,16 +1134,6 @@ Base endpoint: `api/certificates_api.php` using `action=<name>`.
 
 ---
 
-### 8.15 AI Feedback
-
-#### `POST /api/feedback_ai.php` — AI Feedback Summarization
-- **Auth Required:** Yes
-- **Body:** `{ "feedback_text": string }`
-- **Description:** Sends open-ended participant feedback to OpenAI API for summarization and improvement suggestions
-- **Response:** `{ "success": true, "summary": string }`
-
----
-
 ### 8.16 Column Configurations
 
 #### `GET /api/column_configs.php` — List All Column Configs
@@ -1230,7 +1218,7 @@ Base endpoint: `api/certificates_api.php` using `action=<name>`.
 ### 8.20 Utility / Development
 
 #### `GET /api/view-tables-api.php` — Database Schema Introspection
-- **Auth Required:** Yes
+- **Auth Required:** Yes, SDO administrators only
 - **Response:** Lists all tables, columns, foreign keys, row counts — useful for development/debugging
 
 #### `GET /api/ocr-health.php` — OCR Runtime Health Check
@@ -1439,13 +1427,6 @@ Workshop-level real-time analytics (10-second `check_only` polling, per-question
 - **PDF/Print** — HTML rendering with DepEd letterhead for print output
 - **Quality Reports** — Separate Express.js API on port 3001
 
-### 10.8 AI Feedback Summarization
-
-- OpenAI GPT integration
-- Summarizes open-ended participant feedback
-- Provides improvement suggestions
-- Accessible from the dashboard
-
 ### 10.9 Evaluation Monitoring
 
 - Tracks per-participant evaluation completion across all days
@@ -1632,7 +1613,7 @@ Configuration requires a Gmail account with an App Password.
 
 ### 11.2 PhpSpreadsheet
 
-**Library:** `phpoffice/phpspreadsheet` v4.x  
+**Library** `phpoffice/phpspreadsheet` v5.x
 **Used in:** `api/process.php`
 
 Parses `.xlsx`, `.xls`, and `.csv` files with multi-sheet support for importing legacy evaluation data.
@@ -1683,7 +1664,6 @@ Supported environment variables:
 - `CLOUDFLARE_API_KEY` or `CLOUDFLARE_API_TOKEN` — Cloudflare AI access token
 - `CLOUDFLARE_ACCOUNT_ID` — required with Cloudflare AI
 
-The legacy `api/feedback_ai.php` file still contains a hardcoded OpenAI key. It should be treated as deprecated and should not be used in production until the secret is moved to an environment variable.
 
 ### 11.8 TCPDF
 

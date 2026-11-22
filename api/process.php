@@ -23,6 +23,7 @@ require __DIR__ . '/../vendor/autoload.php';
 require_once '../config/database.php';
 require_once '../config/security.php';
 require_once '../config/auth_middleware.php';
+require_once '../config/report_averages.php';
 
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -39,6 +40,16 @@ if (!$authUser) {
     echo json_encode(['success' => false, 'message' => 'Unauthorized. Please log in.']);
     exit;
 }
+requirePermission('programs', $authUser);
+
+$spreadsheetVersion = \Composer\InstalledVersions::getVersion('phpoffice/phpspreadsheet');
+if ($spreadsheetVersion === null || version_compare($spreadsheetVersion, '5.11.0', '<')) {
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Spreadsheet import requires a dependency update.']);
+    exit;
+}
+
+const DEFAULT_SKIPPED_SHEETS = ['consolidated', 'summary', 'report', 'overview', 'total', 'cover'];
 
 // ─── Load settings from eval_settings table ───────────────────────────────────
 function loadSettings(): array {
@@ -67,11 +78,7 @@ function loadSettings(): array {
             'school'           => null,
         ],
         'excluded_keywords' => ['start time', 'completion time', 'last modified time', 'timestamp', 'email', 'e-mail'],
-        'scale_candidates'  => [4, 5, 7, 10],
-        'skip_sheets'    => ['consolidated', 'summary', 'report', 'overview', 'total'],
-        // NOTE: 'sheet1' was removed from skip_sheets — it is the default Excel tab name
-        // and is a perfectly valid data sheet. Skipping it caused Day 2 imports where
-        // the user hadn't renamed the tab to be silently dropped.
+        'skip_sheets'    => DEFAULT_SKIPPED_SHEETS,
         'sheet_overrides'=> [],
     ];
 
@@ -90,64 +97,9 @@ function loadSettings(): array {
 
 $S = loadSettings();
 
-// ─── Load speaker rating scales from rating_scales table ─────────────────────
-// Used by getSpeakerResult() so speaker labels match the DB-configured scale
-// (e.g. "Very Satisfactory") instead of the percentage-based result_thresholds
-// (which was producing "Outstanding" for high-scoring speakers).
-function loadSpeakerRatingScales(): array {
-    try {
-        $pdo  = getDB();
-        $stmt = $pdo->prepare("
-            SELECT min_score, max_score, descriptive_equivalent
-            FROM rating_scales
-            WHERE scale_type = 'speaker' AND is_active = 1
-            ORDER BY min_score DESC
-        ");
-        $stmt->execute();
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Exception $e) {
-        return [];
-    }
-}
-
-$SPEAKER_RATING_SCALES = loadSpeakerRatingScales();
-
-function loadCategoryRatingScales(): array {
-    try {
-        $pdo  = getDB();
-        $stmt = $pdo->prepare("
-            SELECT min_score, max_score, descriptive_equivalent
-            FROM rating_scales
-            WHERE scale_type = 'category' AND is_active = 1
-            ORDER BY min_score DESC
-        ");
-        $stmt->execute();
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Exception $e) {
-        return [];
-    }
-}
-
-$CATEGORY_RATING_SCALES = loadCategoryRatingScales();
-
-// ─── Look up a speaker result label by score range ────────────────────────
-// Falls back to result_thresholds (percentage-based) only if the DB has no rows.
-function getSpeakerResult(float $average, float $maxScale, array $speakerScales, array $thresholds): string {
-    if (!empty($speakerScales)) {
-        foreach ($speakerScales as $s) {
-            if ($average >= (float)$s['min_score'] && $average <= (float)$s['max_score']) {
-                return $s['descriptive_equivalent'];
-            }
-        }
-        return $speakerScales[count($speakerScales) - 1]['descriptive_equivalent'] ?? 'Unsatisfactory';
-    }
-    // Fallback: percentage-based thresholds
-    $pct = $maxScale > 0 ? ($average / $maxScale) * 100 : 0;
-    foreach ($thresholds as $t) {
-        if ($pct >= $t['pct']) return $t['label'];
-    }
-    return $thresholds[count($thresholds) - 1]['label'] ?? 'Needs Improvement';
-}
+// Use the active ranges managed in Main Settings.
+$SPEAKER_RATING_SCALES = loadActiveRatingScale('speaker');
+$CATEGORY_RATING_SCALES = loadActiveRatingScale('category');
 
 // ─── Auto-detect a resource speaker's name from a column header ───────────
 // Many source forms embed the observed speaker's name as a merged sub-header
@@ -186,9 +138,10 @@ $SPEAKER_CRITERIA  = $S['speaker_criteria'];
 $FEEDBACK_COLS     = $S['feedback_columns'] ?? [];  // flat array of 1-based col indices (or empty)
 $RESPONDENT_COLS   = $S['respondent_info_cols']; // 1-based
 $EXCLUDED_KEYWORDS = $S['excluded_keywords'];
-$SCALE_CANDIDATES  = $S['scale_candidates'];
-$RESULT_THRESHOLDS = $S['result_thresholds'];
-$SKIP_SHEETS       = array_map('strtolower', $S['skip_sheets']);
+$skipList = $S['skip_sheets'];
+$SKIP_SHEETS = is_array($skipList)
+    ? array_map(fn($name) => mb_strtolower(trim($name), 'UTF-8'), array_filter($skipList, 'is_string'))
+    : DEFAULT_SKIPPED_SHEETS;
 $SHEET_OVERRIDES   = $S['sheet_overrides'] ?? [];
 
 // ─── Pre-compute demographic 0-based column indices ───────────────────────────
@@ -263,37 +216,14 @@ function buildAutoOverrides(
     $spreadsheet,
     array $speakerSlots,        // 0-based
     array $defaultFeedbackCols, // 1-based
-    array $skipSheets,
-    array $existingOverrides,   // user-configured (take precedence)
-    array $categories = []      // 0-based category column indices
+    array $dayLabelMap,
+    array $existingOverrides   // user-configured (take precedence)
 ): array {
     $autoOverrides = [];
     $defaultSlots  = array_keys($speakerSlots);
     
-    // Build list of all score column indices (0-based)
-    $allScoreCols = [];
-    foreach ($categories as $cols) {
-        foreach ($cols as $c) $allScoreCols[] = $c;
-    }
-    foreach ($speakerSlots as $cols) {
-        foreach ($cols as $c) $allScoreCols[] = $c;
-    }
-
-    // Build a positional map: Excel tab index → "Day N" label (from $existingOverrides keys)
-    // so we can match JS-sent overrides (keyed by "Day N") to actual sheet names.
-    $existingOverrideKeys = array_keys($existingOverrides);
-    $sheetIdx = 0;
-    foreach ($spreadsheet->getSheetNames() as $sheetName) {
-        if (in_array(strtolower(trim($sheetName)), $skipSheets)) continue;
-
-        // Match override by exact sheet name first, then by positional "Day N" key.
-        $dayKeyByPos   = $existingOverrideKeys[$sheetIdx] ?? null;
-        $hasUserOverride = isset($existingOverrides[$sheetName])
-                        || ($dayKeyByPos !== null && isset($existingOverrides[$dayKeyByPos]));
-        $userOv = $hasUserOverride
-            ? ($existingOverrides[$sheetName] ?? $existingOverrides[$dayKeyByPos])
-            : [];
-        $sheetIdx++;
+    foreach ($dayLabelMap as $sheetName => $dayLabel) {
+        $existingOverride = $existingOverrides[$sheetName] ?? $existingOverrides[$dayLabel] ?? null;
 
         $ws      = $spreadsheet->getSheetByName($sheetName);
         $allRows = $ws->rangeToArray('A1:' . $ws->getHighestDataColumn() . '1', null, true, true, true);
@@ -302,24 +232,24 @@ function buildAutoOverrides(
         $firstRow = reset($allRows);
         $headers = array_values($firstRow ?: []);
 
-        $activeSlots = (isset($userOv['activeSpeakers']) && is_array($userOv['activeSpeakers']))
-            ? $userOv['activeSpeakers']
+        $activeSlots = (isset($existingOverride['activeSpeakers']) && is_array($existingOverride['activeSpeakers']))
+            ? $existingOverride['activeSpeakers']
             : detectActiveSlots($headers, $speakerSlots);
 
         // Use user-supplied feedback col indices if present, otherwise use defaults.
         // Store as flat array of 1-based indices; header text is resolved at extract time.
-        $feedbackColNums = (isset($userOv['feedback']) && is_array($userOv['feedback']) && hasAnyFeedbackCol($userOv['feedback']))
-            ? array_values(array_filter($userOv['feedback'], fn($v) => is_numeric($v) && (int)$v > 0))
+        $feedbackColNums = (isset($existingOverride['feedback']) && is_array($existingOverride['feedback']) && hasAnyFeedbackCol($existingOverride['feedback']))
+            ? array_values(array_filter($existingOverride['feedback'], fn($v) => is_numeric($v) && (int)$v > 0))
             : (is_array($defaultFeedbackCols) ? array_values(array_filter($defaultFeedbackCols, fn($v) => is_numeric($v) && (int)$v > 0)) : []);
 
         $slotsChanged    = $activeSlots !== array_map('intval', $defaultSlots);
         $feedbackChanged = $feedbackColNums !== (is_array($defaultFeedbackCols) ? array_values(array_filter($defaultFeedbackCols, fn($v) => is_numeric($v) && (int)$v > 0)) : []);
 
-        $merged = $userOv;
+        $merged = $existingOverride ?? [];
         $merged['activeSpeakers'] = $activeSlots;
         $merged['feedback']       = $feedbackColNums; // flat array of 1-based indices
 
-        if ($hasUserOverride) {
+        if ($existingOverride !== null) {
             $autoOverrides[$sheetName] = $merged;
             continue;
         }
@@ -365,15 +295,6 @@ function colAvg(array $rows, array $cols): ?float {
         }
     }
     return count($vals) > 0 ? round(array_sum($vals) / count($vals), 2) : null;
-}
-
-function getResult(float $average, array $categoryScales): string {
-    foreach ($categoryScales as $s) {
-        if ($average >= (float)$s['min_score'] && $average <= (float)$s['max_score']) {
-            return $s['descriptive_equivalent'];
-        }
-    }
-    return $categoryScales[count($categoryScales) - 1]['descriptive_equivalent'] ?? 'Unsatisfactory';
 }
 
 function cellVal(array $row, ?int $idx): string {
@@ -485,6 +406,9 @@ try {
             foreach ($dynamicColumnConfig['per_sheet'] as $sheetName => $sheetConfig) {
                 $SHEET_OVERRIDES[$sheetName] = [
                     'activeSpeakers' => $sheetConfig['activeSpeakers'] ?? [],
+                    'excluded_columns' => is_array($sheetConfig['excluded_columns'] ?? null)
+                        ? $sheetConfig['excluded_columns']
+                        : null,
                     'feedback'       => (isset($sheetConfig['feedback']) && is_array($sheetConfig['feedback']))
                                         ? array_values(array_filter($sheetConfig['feedback'], fn($v) => is_numeric($v) && (int)$v > 0))
                                         : [],
@@ -524,47 +448,42 @@ try {
     // Ignore empty styled cells while retaining number/date formatting.
     $reader->setReadEmptyCells(false);
     $spreadsheet = $reader->load($file['tmp_name']);
-    // ── AUTO-DETECT per-sheet overrides ───────────────────────────────────────
-    // Scans each sheet's headers to find where feedback questions land and
-    // which speaker slots are actually present. User-saved overrides in DB
-    // always take precedence over auto-detection.
+    // Map original worksheet names to day labels before any sheet is processed.
+    // Older clients send only a list of labels.
+    $requestedLabels = json_decode($_POST['sheet_labels'] ?? 'null', true);
+    $requestedLabels = is_array($requestedLabels) ? $requestedLabels : null;
+    $legacyLabels = json_decode($_POST['sheet_names'] ?? '[]', true);
+    $legacyLabels = is_array($legacyLabels) ? array_values($legacyLabels) : [];
+    $firstLabel = $legacyLabels[0] ?? null;
+    $startDay = is_string($firstLabel) && preg_match('/\d+/', $firstLabel, $matches) ? (int)$matches[0] : 1;
+
+    $dayLabelMap = [];
+    foreach ($spreadsheet->getSheetNames() as $sheetName) {
+        if (in_array(mb_strtolower(trim($sheetName), 'UTF-8'), $SKIP_SHEETS, true)) continue;
+        $idx = count($dayLabelMap);
+        $label = $requestedLabels === null ? ($legacyLabels[$idx] ?? null) : ($requestedLabels[$sheetName] ?? null);
+        if (is_string($label) && $label !== '') {
+            $dayLabelMap[$sheetName] = $label;
+        } elseif ($requestedLabels === null) {
+            $dayLabelMap[$sheetName] = 'Day ' . ($startDay + $idx);
+        }
+    }
+    if (!$dayLabelMap) {
+        throw new Exception('No worksheets are available to import. Check the Skip Sheets list.');
+    }
+
     $effectiveOverrides = buildAutoOverrides(
         $spreadsheet,
         $SPEAKER_SLOTS,
         $FEEDBACK_COLS,
-        $SKIP_SHEETS,
-        $SHEET_OVERRIDES,
-        $CATEGORIES
+        $dayLabelMap,
+        $SHEET_OVERRIDES
     );
-    // ── Build a sheetName → "Day N" map (skip sheets are excluded) ─────────────
-    // This ensures respondents get the same normalized day labels as the
-    // consolidated output, regardless of what the Excel tab is named.
-    // FIX: If the JS frontend sent a 'sheet_names' array (e.g. ["Day 2"]), use
-    // those labels directly so container-linked imports (Add Day Import) get
-    // the correct starting day label instead of always counting from Day 1.
-    $jsSheetNames = [];
-    if (!empty($_POST['sheet_names'])) {
-        $decoded = json_decode($_POST['sheet_names'], true);
-        if (is_array($decoded)) $jsSheetNames = array_values($decoded);
+    $activeSheetName = $_POST['active_sheet'] ?? $spreadsheet->getActiveSheet()->getTitle();
+    if (!is_string($activeSheetName) || !isset($dayLabelMap[$activeSheetName])) {
+        $activeSheetName = (string)array_key_first($dayLabelMap);
     }
-    $dayLabelMap = [];
-    $dayLabelCounter = 1;
-    // Start counter from the first JS label, e.g. "Day 2" -> start at 2
-    if (!empty($jsSheetNames[0]) && preg_match('/(\d+)/', $jsSheetNames[0], $m)) {
-        $dayLabelCounter = (int)$m[1];
-    }
-    $jsIdx = 0;
-    foreach ($spreadsheet->getSheetNames() as $_sn) {
-        if (in_array(strtolower(trim($_sn)), $SKIP_SHEETS)) continue;
-        // Use the JS-provided label if available, otherwise generate "Day N"
-        $dayLabelMap[$_sn] = !empty($jsSheetNames[$jsIdx])
-            ? $jsSheetNames[$jsIdx]
-            : 'Day ' . $dayLabelCounter;
-        $dayLabelCounter++;
-        $jsIdx++;
-    }
-    $sheet           = $spreadsheet->getActiveSheet();
-    $activeSheetName = $sheet->getTitle();
+    $sheet = $spreadsheet->getSheetByName($activeSheetName);
     $rawRows         = $sheet->toArray(null, true, true, true);
 
     if (count($rawRows) < 2) throw new Exception('File appears to be empty or has no data rows.');
@@ -758,10 +677,8 @@ try {
         }
         $consolidated = computeConsolidated(
             $spreadsheet, $rulesMap, $speakerNames,
-            $CATEGORIES, $SPEAKER_SLOTS, $SPEAKER_CRITERIA,
-            $RESULT_THRESHOLDS, $SKIP_SHEETS, $BUILTIN_RULES,
-            $effectiveOverrides, $FEEDBACK_COLS, 4.0, $RESPONDENT_COLS,
-            $dayLabelMap,  // BUG 4 FIX: pass day label map
+            $CATEGORIES, $SPEAKER_SLOTS, $SPEAKER_CRITERIA, $BUILTIN_RULES,
+            $effectiveOverrides, $FEEDBACK_COLS, $RESPONDENT_COLS, $dayLabelMap,
             $SPEAKER_RATING_SCALES,
             $CATEGORY_RATING_SCALES
         );
@@ -783,6 +700,7 @@ try {
     $activeSheetOv = $effectiveOverrides[$activeSheetName]
                   ?? $effectiveOverrides[$dayLabelMap[$activeSheetName] ?? '']
                   ?? null;
+    $activeExcluded = $activeSheetOv['excluded_columns'] ?? $manuallyExcluded;
     $activeSlotsList = ($activeSheetOv && isset($activeSheetOv['activeSpeakers'])) ? $activeSheetOv['activeSpeakers'] : null;
 
     // When dynamic column config is provided from frontend, use it directly
@@ -791,11 +709,11 @@ try {
         // Dynamic mode: score columns are all detected question columns minus excluded
         $questionColumns = array_values(array_filter(
             $detectedQuestionColumns,
-            fn($i) => !in_array($i, $manuallyExcluded)
+            fn($i) => !in_array($i, $activeExcluded)
         ));
         $infoColumns = array_merge(
             $detectedInfoColumns,
-            array_filter($detectedQuestionColumns, fn($i) => in_array($i, $manuallyExcluded))
+            array_filter($detectedQuestionColumns, fn($i) => in_array($i, $activeExcluded))
         );
     } else {
         // Legacy mode: filter by known score columns from settings
@@ -811,13 +729,13 @@ try {
 
         $questionColumns = array_values(array_filter(
             $detectedQuestionColumns,
-            fn($i) => !in_array($i, $manuallyExcluded) && isset($allKnownScoreCols[$i])
+            fn($i) => !in_array($i, $activeExcluded) && isset($allKnownScoreCols[$i])
         ));
 
         $infoColumns = array_merge(
             $detectedInfoColumns,
             array_filter($detectedQuestionColumns, fn($i) =>
-                in_array($i, $manuallyExcluded) || !isset($allKnownScoreCols[$i])
+                in_array($i, $activeExcluded) || !isset($allKnownScoreCols[$i])
             )
         );
     }
@@ -839,7 +757,6 @@ try {
     // ── Build respondent list ─────────────────────────────────────────────────
     $respondents    = [];
     $allAverages    = [];
-    $globalMaxScore = 0;
     $skippedRows    = 0;
 
     // Helper: extract respondents from a set of processed rows for a given day
@@ -849,7 +766,7 @@ try {
     ) use (
         $questionColumns, $infoColumns, $rulesMap,
         $COL_FULLNAME, $COL_EMAIL, $COL_SEX, $COL_PART_TYPE, $COL_DESIG, $COL_SCHOOL,
-        &$allAverages, &$globalMaxScore, &$skippedRows
+        &$allAverages, &$skippedRows
     ): array {
         // Use per-sheet columns if provided, otherwise fall back to active sheet's columns
         if ($sheetQuestionColumns !== null) $questionColumns = $sheetQuestionColumns;
@@ -895,7 +812,6 @@ try {
                 if (is_numeric($v)) {
                     $fv = (float)$v;
                     $scores[] = $fv;
-                    if ($fv > $globalMaxScore) $globalMaxScore = $fv;
                 } else {
                     $scores[] = null;
                 }
@@ -933,12 +849,11 @@ try {
     };
 
     // Process active sheet
-    $respondents = $extractRespondents($processedRows, $dayLabelMap[$activeSheetName] ?? $activeSheetName, $activeFbCols);
+    $respondents = $extractRespondents($processedRows, $dayLabelMap[$activeSheetName], $activeFbCols);
 
     // Process remaining non-skipped sheets
-    foreach ($spreadsheet->getSheetNames() as $otherSheetName) {
-        if ($otherSheetName === $activeSheetName) continue;
-        if (in_array(strtolower(trim($otherSheetName)), $SKIP_SHEETS)) continue;
+    foreach ($dayLabelMap as $otherSheetName => $dayLabel) {
+        if ((string)$otherSheetName === $activeSheetName) continue;
 
         // Determine feedback columns for this sheet (may differ per day)
         // Look up by actual sheet name first, then by its normalised day label.
@@ -1045,7 +960,8 @@ try {
         // Apply same column filtering logic (dynamic vs legacy) per sheet
         // Prefer per-sheet column indices from SHEET_OVERRIDES (sent by frontend) —
         // these are the most accurate since they reflect the actual mapped columns per sheet.
-        $otherSheetOv        = $effectiveOverrides[$otherSheetName] ?? null;
+        $otherSheetOv        = $otherOv;
+        $otherExcluded       = $otherSheetOv['excluded_columns'] ?? $manuallyExcluded;
         $otherActiveSlotList = ($otherSheetOv && isset($otherSheetOv['activeSpeakers'])) ? $otherSheetOv['activeSpeakers'] : null;
 
         // Use per-sheet categories/speakers if available, otherwise fall back to global
@@ -1064,30 +980,30 @@ try {
             // Dynamic mode: use detected question cols but restrict to known score cols for this sheet
             $otherSheetQuestionColumns = array_values(array_filter(
                 $otherDetectedQuestionColumns,
-                fn($i) => !in_array($i, $manuallyExcluded) &&
+                fn($i) => !in_array($i, $otherExcluded) &&
                     (empty($otherKnownScoreCols) || isset($otherKnownScoreColsFlipped[$i]))
             ));
             $otherSheetInfoColumns = array_merge(
                 $otherDetectedInfoColumns,
                 array_filter($otherDetectedQuestionColumns, fn($i) =>
-                    in_array($i, $manuallyExcluded) ||
+                    in_array($i, $otherExcluded) ||
                     (!empty($otherKnownScoreCols) && !isset($otherKnownScoreColsFlipped[$i]))
                 )
             );
         } else {
             $otherSheetQuestionColumns = array_values(array_filter(
                 $otherDetectedQuestionColumns,
-                fn($i) => !in_array($i, $manuallyExcluded) && isset($otherKnownScoreColsFlipped[$i])
+                fn($i) => !in_array($i, $otherExcluded) && isset($otherKnownScoreColsFlipped[$i])
             ));
             $otherSheetInfoColumns = array_merge(
                 $otherDetectedInfoColumns,
                 array_filter($otherDetectedQuestionColumns, fn($i) =>
-                    in_array($i, $manuallyExcluded) || !isset($otherKnownScoreColsFlipped[$i])
+                    in_array($i, $otherExcluded) || !isset($otherKnownScoreColsFlipped[$i])
                 )
             );
         }
 
-        $otherRespondents = $extractRespondents($otherRows, $dayLabelMap[$otherSheetName] ?? $otherSheetName, $otherFbCols,
+        $otherRespondents = $extractRespondents($otherRows, $dayLabel, $otherFbCols,
             $otherSheetQuestionColumns ?: null, $otherSheetInfoColumns ?: null);
         $respondents = array_merge($respondents, $otherRespondents);
 
@@ -1095,33 +1011,31 @@ try {
 
     if (empty($respondents)) throw new Exception('No valid respondent data found.');
 
-    // ── Detect scale ──────────────────────────────────────────────────────────
-    $detectedScale = $globalMaxScore;
-    foreach ($SCALE_CANDIDATES as $s) {
-        if ($globalMaxScore <= $s) { $detectedScale = $s; break; }
-    }
-    if ($globalMaxScore > max($SCALE_CANDIDATES)) $detectedScale = ceil($globalMaxScore);
+    // The import stores one maximum score, even if categories and speakers use different ranges.
+    $configuredMaxima = [];
+    if ($CATEGORIES) $configuredMaxima[] = $CATEGORY_RATING_SCALES ? max(array_column($CATEGORY_RATING_SCALES, 'max_score')) : 4;
+    if ($SPEAKER_SLOTS) $configuredMaxima[] = $SPEAKER_RATING_SCALES ? max(array_column($SPEAKER_RATING_SCALES, 'max_score')) : 4;
+    $detectedScale = $configuredMaxima ? (float)max($configuredMaxima) : 4.0;
 
     foreach ($respondents as &$r) {
-        $r['result'] = getResult($r['average'], $CATEGORY_RATING_SCALES);
+        $r['result'] = getResultLabel($r['average'], 'category', $CATEGORY_RATING_SCALES);
     }
     unset($r);
 
     // ── Consolidated data ─────────────────────────────────────────────────────
     $consolidated = computeConsolidated(
         $spreadsheet, $rulesMap, $speakerNames,
-        $CATEGORIES, $SPEAKER_SLOTS, $SPEAKER_CRITERIA,
-        $RESULT_THRESHOLDS, $SKIP_SHEETS, $BUILTIN_RULES,
-        $effectiveOverrides, $FEEDBACK_COLS, $detectedScale, $RESPONDENT_COLS,
-        $dayLabelMap,
+        $CATEGORIES, $SPEAKER_SLOTS, $SPEAKER_CRITERIA, $BUILTIN_RULES,
+        $effectiveOverrides, $FEEDBACK_COLS, $RESPONDENT_COLS, $dayLabelMap,
         $SPEAKER_RATING_SCALES,
         $CATEGORY_RATING_SCALES
     );
 
     // ── Question → category map ───────────────────────────────────────────────
     $questionCategoryMap = [];
+    $activeCategories = $activeSheetOv['categories'] ?? $CATEGORIES;
     foreach ($questionColumns as $qi => $colIdx) {
-        foreach ($CATEGORIES as $catName => $catCols) {
+        foreach ($activeCategories as $catName => $catCols) {
             if (in_array($colIdx, $catCols)) { $questionCategoryMap[$qi] = $catName; break; }
         }
     }
@@ -1225,10 +1139,8 @@ function remapColsByHeader(array $indices, array $refHeaders, array $targetHeade
 function computeConsolidated(
     $spreadsheet, array $rulesMap, array $speakerNames,
     array $categories, array $speakerSlots, array $criteria,
-    array $thresholds, array $skipSheets, array $builtinRules,
-    array $sheetOverrides = [], array $feedbackCols = [],
-    float $scale = 4.0, array $respondentCols = [],
-    array $dayLabelMap = [],
+    array $builtinRules, array $sheetOverrides, array $feedbackCols,
+    array $respondentCols, array $dayLabelMap,
     array $speakerScales = [],
     array $categoryScales = []
 ): array {
@@ -1236,26 +1148,14 @@ function computeConsolidated(
 
     $daySheets            = [];
     $allDayCategoryTotals = [];
-    $dayCounter           = 1;
 
     // ── Build reference header from the first non-skipped sheet ──────────────
     // We use it to remap column indices into each subsequent sheet by name.
-    $referenceHeaders = null;
-    foreach ($spreadsheet->getSheetNames() as $sn) {
-        if (in_array(strtolower(trim($sn)), $skipSheets)) continue;
-        $firstSheet       = $spreadsheet->getSheetByName($sn);
-        $firstRows        = $firstSheet->rangeToArray('A1:' . $firstSheet->getHighestDataColumn() . '1', null, true, true, true);
-        if (!empty($firstRows)) {
-            $referenceHeaders = array_values(reset($firstRows));
-        }
-        break;
-    }
+    $firstSheet = $spreadsheet->getSheetByName(array_key_first($dayLabelMap));
+    $firstRows = $firstSheet->rangeToArray('A1:' . $firstSheet->getHighestDataColumn() . '1', null, true, true, true);
+    $referenceHeaders = $firstRows ? array_values(reset($firstRows)) : null;
 
-    foreach ($spreadsheet->getSheetNames() as $sheetName) {
-        if (in_array(strtolower(trim($sheetName)), $skipSheets)) {
-            continue;
-        }
-
+    foreach ($dayLabelMap as $sheetName => $dayLabel) {
         $ws      = $spreadsheet->getSheetByName($sheetName);
         $rawRows = $ws->toArray(null, true, true, true);
 
@@ -1394,7 +1294,7 @@ function computeConsolidated(
                 ];
             }
             $catResults[$catName] = $avg !== null
-                ? ['avg' => $avg, 'result' => getResult($avg, $categoryScales), 'colAvgs' => $colAvgs]
+                ? ['avg' => $avg, 'result' => getResultLabel($avg, 'category', $categoryScales), 'colAvgs' => $colAvgs]
                 : null;
             if ($avg !== null) $allDayCategoryTotals[$catName][] = $avg;
         }
@@ -1449,24 +1349,20 @@ function computeConsolidated(
                 $defaultName = $extractedSpeakerName !== '' ? $extractedSpeakerName : ('Speaker ' . $slot);
                 $speakers[] = [
                     'slot'         => $slot,
-                    'name'         => $speakerNames[$sheetName][(string)$slot] ?? $defaultName,
+                    'name'         => $speakerNames[$dayLabel][(string)$slot] ?? $speakerNames[$sheetName][(string)$slot] ?? $defaultName,
                     'overall'      => $overall,
-                    'result'       => getSpeakerResult($overall, $scale, $speakerScales, $thresholds),
+                    'result'       => getResultLabel($overall, 'speaker', $speakerScales),
                     'criteriaAvgs' => $criteriaAvgs,
                 ];
             }
         }
 
         $daySheets[] = [
-            // BUG 4 FIX: use caller-supplied $dayLabelMap so container imports
-            // retain their correct label (e.g. "Day 3") instead of always
-            // generating "Day 1", "Day 2", ... from an internal counter
-            'day'         => $dayLabelMap[$sheetName] ?? ('Day ' . $dayCounter),
+            'day'         => $dayLabel,
             'respondents' => $rowsWithData,
             'categories'  => $catResults,
             'speakers'    => $speakers,
         ];
-        $dayCounter++;
     }
 
     $overallCategories = [];
@@ -1474,7 +1370,7 @@ function computeConsolidated(
         $avg = round(array_sum($dayAvgs) / count($dayAvgs), 2);
         $overallCategories[$catName] = [
             'avg'    => $avg,
-            'result' => getResult($avg, $categoryScales),
+            'result' => getResultLabel($avg, 'category', $categoryScales),
         ];
     }
 

@@ -335,14 +335,6 @@
                 <button class="close-btn" onclick="closeProgramModal()">×</button>
             </div>
             <div class="modal-body">
-                <!-- Tabs -->
-                <div class="modal-tabs">
-                    <button class="tab-btn active" id="tabBtnDetails" onclick="switchTab('details')">
-                        <i class="fa-solid fa-circle-info"></i> Program Details
-                    </button>
-                </div>
-
-                <!-- TAB: Details -->
                 <div id="tabDetails" class="tab-panel active">
                     <form id="programForm" onsubmit="saveProgramData(event)">
                         <div class="form-grid">
@@ -553,11 +545,7 @@
                         <button class="btn-export-ppt" onclick="exportReportToPPT()">
                             <i class="fa-solid fa-file-powerpoint"></i> Export PowerPoint
                         </button>
-                        <!--<button class="btn-ai-summary" onclick="generateAISummary()">-->
-                        <!--    <i class="fa-solid fa-robot"></i> AI Summary-->
-                        <!--</button>-->
                     </div>
-                    <div id="aiSummaryContainer" style="display:none;margin-bottom:16px;"></div>
                     <div class="report-day-selector">
                         <label>Select Day:</label>
                         <select id="reportDaySelect" onchange="generateQAMEReport()">
@@ -809,7 +797,7 @@
     <script src="js/permissions.js?v4"></script>
     <script src="js/notifications.js?v7"></script>
     <script>window.PAGE_KEY = 'sbm';</script>
-    <script src="js/programs.js?v17"></script>
+    <script src="js/programs.js?v18"></script>
     <script src="js/multi-program-report.js?v3"></script>
     <script src="js/sequence-manager.js"></script>
     <script>

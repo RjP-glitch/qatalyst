@@ -818,7 +818,11 @@ async function loadPrograms() {
 			cache: 'no-store'
 		});
 		const result = await res.json();
-		if (result.success) { State.allPrograms = result.data; applyProgramsView({ resetPage: true }); }
+		if (result.success) {
+			State.allPrograms = result.data;
+			applyProgramsView({ resetPage: true });
+			document.getElementById('programsAlert')?.classList.remove('show');
+		}
 		else showAlert('error', result.message || 'Failed to load programs');
 	} catch (err) { console.error('loadPrograms:', err); showAlert('error', 'Failed to load programs'); }
 	finally { document.getElementById('loadingOverlay').classList.add('hidden'); }
@@ -1238,7 +1242,7 @@ function openProgramModal(mode, programId = null) {
 		loadProgramData(programId);
 	}
 
-	switchTab('details');
+	if (document.getElementById('tabBtnDetails')) switchTab('details');
 	document.getElementById('programModal').classList.add('active');
 }
 
@@ -2747,7 +2751,7 @@ async function loadWorkshopResponses() {
 			url = `${API_URL}/responses.php?program_id=${programId}`;
 			// For non-container records, also support day_sheet filtering
 			if (dayId && !isContainer) {
-				url += `&day=${encodeURIComponent(dayId)}`;
+				url += `&day_sheet=${encodeURIComponent(dayId)}`;
 			}
 		} else {
 			// System workshop: responses live in evaluation_submissions keyed
@@ -2831,7 +2835,8 @@ function renderResponsesTable() {
 			if (s === 'female') return 'Female';
 			return 'Prefer not to say';
 		})();
-		const pid = r.participant_id || r.id;
+		const isLive = !State.isRecord;
+		const responseId = Number(isLive ? r.id : (r.participant_id || r.id));
 		return `<tr>
       <td><strong>${escapeHtml(r.full_name || r.name || 'Anonymous')}</strong></td>
       <td>${escapeHtml(sexDisplay)}</td>
@@ -2839,8 +2844,8 @@ function renderResponsesTable() {
       <td>${escapeHtml(r.designation || '-')}</td>
       <td><strong>${avg}</strong></td>
       <td>
-        <button class="btn-view-response"   onclick="viewResponseDetail(${pid})"><i class="fa-solid fa-eye"></i> View</button>
-        <button class="btn-delete-response" onclick="deleteResponse(${pid})"><i class="fa-solid fa-trash"></i></button>
+        <button class="btn-view-response" onclick="viewResponseDetail(${responseId}, ${isLive})"><i class="fa-solid fa-eye"></i> View</button>
+        <button class="btn-delete-response" onclick="deleteResponse(${responseId}, ${isLive})"><i class="fa-solid fa-trash"></i></button>
       </td>
     </tr>`;
 	}).join('');
@@ -2866,9 +2871,10 @@ function filterResponses() {
 	document.getElementById('responsesCountBadge').textContent = State.filteredResponses.length;
 }
 
-async function viewResponseDetail(participantId) {
+async function viewResponseDetail(responseId, isLive = false) {
 	try {
-		const res = await fetch(`${API_URL}/responses.php?participant_id=${participantId}`, {
+		const idParameter = isLive ? 'submission_id' : 'participant_id';
+		const res = await fetch(`${API_URL}/responses.php?${idParameter}=${encodeURIComponent(responseId)}`, {
 			credentials: 'include'
 		});
 		const result = await res.json();
@@ -2887,7 +2893,7 @@ async function viewResponseDetail(participantId) {
               ${items.map(item => `
                 <div class="response-rating-item">
                   <span class="response-rating-label">${escapeHtml(item.question || item.label)}</span>
-                  <span class="response-rating-value">${item.rating || item.value || '-'}</span>
+                  <span class="response-rating-value">${escapeHtml(String(item.rating ?? item.value ?? '-'))}</span>
                 </div>`).join('')}
             </div>`;
 				}
@@ -2904,7 +2910,7 @@ async function viewResponseDetail(participantId) {
       <div class="response-detail-header">
         <div>
           <div class="response-detail-name">${escapeHtml(r.full_name || r.name || 'Anonymous')}</div>
-          <div class="response-detail-meta">${r.sex || '-'} • ${r.participant_type || '-'} • ${r.designation || '-'}</div>
+          <div class="response-detail-meta">${escapeHtml(r.sex || '-')} • ${escapeHtml(r.participant_type || '-')} • ${escapeHtml(r.designation || '-')}</div>
         </div>
         <div class="response-detail-avg">
           <span class="avg-value">${r.average_rating ? parseFloat(r.average_rating).toFixed(2) : '-'}</span>
@@ -2920,10 +2926,11 @@ async function viewResponseDetail(participantId) {
 
 function closeResponseDetailModal() { document.getElementById('responseDetailModal').classList.remove('active'); }
 
-async function deleteResponse(participantId) {
+async function deleteResponse(responseId, isLive = false) {
 	if (!confirm('Delete this response? This action cannot be undone.')) return;
 	try {
-		const res = await fetch(`${API_URL}/responses.php?participant_id=${participantId}`, {
+		const idParameter = isLive ? 'submission_id' : 'participant_id';
+		const res = await fetch(`${API_URL}/responses.php?${idParameter}=${encodeURIComponent(responseId)}`, {
 			method: 'DELETE', credentials: 'include'
 		});
 		const result = await res.json();
@@ -7507,57 +7514,6 @@ async function exportReportToPPT() {
 	}
 }
 
-// ─── 21. AI SUMMARY ────────────────────────────────────────────────────────
-async function generateAISummary() {
-	if (!State.workshopData) { showAlert('error', 'No data available.'); return; }
-
-	let feedbackText = '';
-	if (State.responses.length) {
-		feedbackText = State.responses
-			.map(r => [r.feedback_expectations, r.feedback_improvements, r.feedback_insights, r.feedback_further]
-				.filter(Boolean).join(' | '))
-			.filter(f => f.trim())
-			.join('\n');
-	} else if (State.workshopData.feedback) {
-		const fb = State.workshopData.feedback;
-		feedbackText = [
-			...(fb.expectations_met || []),
-			...(fb.improvement_suggestions || []),
-			...(fb.significant_insights || []),
-			...(fb.further_training_interest || [])
-		].filter(f => f?.trim()).join('\n');
-	}
-
-	if (!feedbackText.trim()) { showAlert('error', 'No feedback data available for AI summary'); return; }
-
-	const summaryContainer = document.getElementById('aiSummaryContainer');
-	if (summaryContainer) {
-		summaryContainer.innerHTML = '<div style="text-align:center;padding:20px;"><i class="fa-solid fa-spinner fa-spin"></i> Generating AI Summary...</div>';
-		summaryContainer.style.display = 'block';
-	}
-
-	try {
-		const formData = new FormData();
-		formData.append('feedback', `Program: ${State.workshopData.title}\n\nFeedback:\n${feedbackText}`);
-		const res = await fetch(`${API_URL}/feedback_ai.php`, { method: 'POST', body: formData });
-		const summary = await res.text();
-
-		if (summaryContainer) {
-			summaryContainer.innerHTML = `
-        <div style="padding:16px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">
-          <h4 style="margin:0 0 12px 0;color:#1e3a8a;"><i class="fa-solid fa-robot"></i> AI-Generated Summary</h4>
-          <div style="white-space:pre-wrap;line-height:1.6;color:#374151;">${escapeHtml(summary)}</div>
-        </div>`;
-		} else {
-			alert('AI Summary:\n\n' + summary);
-		}
-		showAlert('success', 'AI Summary generated');
-	} catch (_) {
-		if (summaryContainer) summaryContainer.innerHTML = '<div style="color:#dc2626;padding:16px;">Failed to generate AI summary.</div>';
-		showAlert('error', 'Failed to generate AI summary');
-	}
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 //  22. MONITORING TAB
 // ═══════════════════════════════════════════════════════════════════════════
@@ -8565,6 +8521,9 @@ async function logout() {
 // ─── Back-button / bfcache guard ─────────────────────────────────────
 window.addEventListener('pageshow', (e) => {
     if (e.persisted) {
+        // Re-fetch after an import may have replaced a record and changed its
+        // ID while this page was held in the browser's back/forward cache.
+        loadPrograms();
         fetch(`${CONFIG.API_URL}/main-settings.php`, { credentials: 'include' })
             .then(r => { if (!r.ok) window.location.replace('login.html'); })
             .catch(() => {});

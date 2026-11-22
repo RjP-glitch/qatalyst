@@ -47,12 +47,12 @@ try {
     }
 
     $input = json_decode(file_get_contents('php://input'), true);
-    $temp_token = isset($input['temp_token']) ? trim($input['temp_token']) : '';
-    $code       = isset($input['code']) ? trim($input['code']) : '';
+    $temp_token = is_string($input['temp_token'] ?? null) ? trim($input['temp_token']) : '';
+    $code       = is_string($input['code'] ?? null) ? trim($input['code']) : '';
 
     // Allow resend with empty code
     $action = isset($input['action']) ? $input['action'] : '';
-    if (empty($temp_token) || (empty($code) && $action !== 'resend')) {
+    if ($temp_token === '' || ($action !== 'resend' && !preg_match('/^[0-9]{6}$/D', $code))) {
         jsonError('Verification code is required');
     }
 
@@ -61,13 +61,13 @@ try {
 
     // ---- action: resend ----
     if ($action === 'resend') {
-        // Look up the latest code row for this temp_token (even if used/expired)
+        // Resend only within the original active challenge.
         $stmt = $db->prepare("
-            SELECT tfc.user_id, u.email, u.full_name
+            SELECT tfc.id, tfc.user_id, u.email, u.full_name
             FROM two_factor_codes tfc
             INNER JOIN users u ON u.id = tfc.user_id
-            WHERE tfc.temp_token = :token
-            ORDER BY tfc.created_at DESC LIMIT 1
+            WHERE tfc.temp_token = :token AND u.status = 'active' AND u.account_type = 'sdo_personnel'
+            ORDER BY tfc.id DESC LIMIT 1
         ");
         $stmt->execute([':token' => $temp_token]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -83,25 +83,18 @@ try {
             jsonError('Invalid session. Please log in again.', 401);
         }
 
-        // Generate new code
         $new_code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $expires  = date('Y-m-d H:i:s', strtotime('+10 minutes'));
-
-        // Invalidate old codes for this token
-        $db->prepare("UPDATE two_factor_codes SET is_used = 1 WHERE temp_token = :token")
-           ->execute([':token' => $temp_token]);
-
-        // Insert fresh code with same temp_token
         $stmt = $db->prepare("
-            INSERT INTO two_factor_codes (user_id, code, temp_token, expires_at)
-            VALUES (:uid, :code, :token, :exp)
+            UPDATE two_factor_codes
+            SET code = :code, created_at = NOW()
+            WHERE id = :id AND is_used = 0 AND attempts < 5
+              AND expires_at > NOW()
+              AND created_at <= DATE_SUB(NOW(), INTERVAL 30 SECOND)
         ");
-        $stmt->execute([
-            ':uid'   => $row['user_id'],
-            ':code'  => $new_code,
-            ':token' => $temp_token,
-            ':exp'   => $expires
-        ]);
+        $stmt->execute([':code' => $new_code, ':id' => $row['id']]);
+        if ($stmt->rowCount() !== 1) {
+            jsonError('Please wait before resending, or sign in again if the challenge has expired.', 429);
+        }
 
         // Send email
         require_once $base_path . '/helpers/EmailHelper.php';
@@ -122,18 +115,19 @@ try {
     }
 
     // ---- action: verify code ----
-    // Find the code row
+    $db->beginTransaction();
     $stmt = $db->prepare("
-        SELECT tfc.*, u.email, u.full_name, u.email_verified, u.status, u.role
+        SELECT tfc.*, (tfc.expires_at <= NOW()) AS expired, u.email, u.full_name, u.email_verified, u.role
         FROM two_factor_codes tfc
         INNER JOIN users u ON u.id = tfc.user_id
-        WHERE tfc.temp_token = :token AND tfc.is_used = 0
-        ORDER BY tfc.created_at DESC LIMIT 1
+        WHERE tfc.temp_token = :token AND u.status = 'active' AND u.account_type = 'sdo_personnel'
+        ORDER BY tfc.id DESC LIMIT 1 FOR UPDATE
     ");
     $stmt->execute([':token' => $temp_token]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if (!$row) {
+    if (!$row || $row['is_used']) {
+        $db->rollBack();
         auditLog([
             'pdo' => $db,
             'role' => 'unknown',
@@ -147,9 +141,7 @@ try {
 
     // Check max attempts (5)
     if ($row['attempts'] >= 5) {
-        // Mark used so user must log in again
-        $db->prepare("UPDATE two_factor_codes SET is_used = 1 WHERE id = :id")
-           ->execute([':id' => $row['id']]);
+        $db->rollBack();
         auditLog([
             'pdo' => $db,
             'user_id' => (int)$row['user_id'],
@@ -162,12 +154,8 @@ try {
         jsonError('Too many attempts. Please log in again.', 429);
     }
 
-    // Increment attempts
-    $db->prepare("UPDATE two_factor_codes SET attempts = attempts + 1 WHERE id = :id")
-       ->execute([':id' => $row['id']]);
-
-    // Check expiry
-    if (strtotime($row['expires_at']) < time()) {
+    if ($row['expired']) {
+        $db->rollBack();
         auditLog([
             'pdo' => $db,
             'user_id' => (int)$row['user_id'],
@@ -177,12 +165,14 @@ try {
             'status' => 'failed',
             'description' => '2FA verify failed because code expired',
         ]);
-        jsonError('Verification code has expired. Click "Resend Code" to get a new one.');
+        jsonError('Verification code has expired. Please log in again.');
     }
 
     // Check code
-    if ($row['code'] !== $code) {
-        $remaining = 4 - $row['attempts']; // already incremented
+    if (!hash_equals((string)$row['code'], $code)) {
+        $db->prepare('UPDATE two_factor_codes SET attempts = attempts + 1 WHERE id = ?')->execute([$row['id']]);
+        $db->commit();
+        $remaining = 4 - $row['attempts'];
         auditLog([
             'pdo' => $db,
             'user_id' => (int)$row['user_id'],
@@ -230,6 +220,7 @@ try {
         ':ua'    => $user_agent,
         ':exp'   => $expires_at
     ]);
+    $db->commit();
 
     // SECURITY: Set session token as HttpOnly cookie
     $is_secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -262,7 +253,10 @@ try {
         'expires_at'     => $expires_at
     ], 'Verification successful');
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
+    if (isset($db) && $db->inTransaction()) {
+        $db->rollBack();
+    }
     error_log('2FA Error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
-    jsonError('Server error: ' . $e->getMessage(), 500);
+    jsonError('Unable to verify the code. Please try again.', 500);
 }
