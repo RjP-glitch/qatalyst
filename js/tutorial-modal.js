@@ -280,11 +280,11 @@
                         <div class="tut-mock-zone">
                             <div style="font-size:20px">☁</div>
                             <div style="margin:4px 0">Drag &amp; drop your <strong>.xlsx</strong> or <strong>.csv</strong> here</div>
-                            <div class="tut-mock-btn">Browse Files</div>
+                            <div class="tut-mock-btn">Choose file</div>
                         </div>
                     </div>
                 </div>
-                ${tip(1, 'Click <strong>Import New File</strong> in the top-right, or <strong>drag and drop</strong> your <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> onto the upload zone.')}
+                ${tip(1, 'Select <strong>Choose file</strong>, or <strong>drag and drop</strong> your <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> onto the upload area.')}
                 ${tip(2, 'The file is read <strong>entirely in your browser</strong> — nothing is sent to the server at this stage, so large files are fine.')}
                 ${tip(3, 'After upload, columns are <strong>auto-detected</strong> and the system attempts to apply a matching saved configuration automatically. Check the Column Mapper to confirm.')}
                 ${callout('info', '💡', 'If a saved config matches this file\'s name or column structure, it is applied instantly — you may not need to map anything manually.')}

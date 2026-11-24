@@ -73,22 +73,38 @@ try {
 function getDB(): PDO {
     static $pdo = null;
     if ($pdo) return $pdo;
-    try {
-        $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
-            DB_HOST, DB_PORT, DB_NAME);
-        $pdo = new PDO($dsn, DB_USER, DB_PASS, [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES   => false,
-        ]);
-        $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci; SET time_zone = '+08:00'");
-        // dbLog('Database connected successfully');
-    } catch (Throwable $e) {
-        dbLog('Database connection failed', $e);
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Database connection error']);
-        exit;
+
+    $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
+        DB_HOST, DB_PORT, DB_NAME);
+
+    $options = [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES   => false,
+        PDO::ATTR_TIMEOUT            => 5,
+        // no ATTR_PERSISTENT on shared hosting
+    ];
+
+    $maxAttempts = 4;
+    for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+        try {
+            $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
+            $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci");
+            $pdo->exec("SET time_zone = '+08:00'");
+            return $pdo;
+        } catch (Throwable $e) {
+            $transient = strpos($e->getMessage(), '[2002]') !== false
+                      || strpos($e->getMessage(), '[2006]') !== false;
+            if ($transient && $attempt < $maxAttempts) {
+                dbLog("DB connect attempt $attempt failed, retrying", $e);
+                usleep((250000 * $attempt) + random_int(0, 250000)); // backoff + up to 0.25s jitter
+                continue;
+            }
+            dbLog('Database connection failed', $e);
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Database connection error']);
+            exit;
+        }
     }
-    return $pdo;
 }
 ?>

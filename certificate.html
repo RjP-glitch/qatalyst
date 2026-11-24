@@ -454,12 +454,9 @@ SDO Baliwag SMME</textarea>
                         </select>
                     </div>
                     <div class="form-group">
-                        <label class="form-label">Day / Session</label>
+                        <label class="form-label" for="uf-day">Day / Session</label>
                         <select class="form-control" id="uf-day">
-                            <option>Day 1</option>
-                            <option>Day 2</option>
-                            <option>Day 3</option>
-                            <option>All Days</option>
+                            <option selected>All Days</option>
                         </select>
                     </div>
                 </div>
@@ -549,7 +546,7 @@ SDO Baliwag SMME</textarea>
                         <option value="eval">Evaluation Reports (Word)</option>
                         <option value="other">Other</option>
                     </select>
-                    <button class="btn btn-primary" onclick="closeModal('filesModal'); openModal('uploadFileModal');">
+                    <button class="btn btn-primary" onclick="openUploadFileModal()">
                         <i class="fa-solid fa-cloud-arrow-up"></i> Upload File
                     </button>
                 </div>
@@ -920,7 +917,7 @@ SDO Baliwag SMME</textarea>
     <script src="js/config.js?v3"></script>
     <script src="js/permissions.js?v6"></script>
     <script src="js/notifications.js?v7"></script>
-    <script src="js/certificates.js?v14"></script>
+    <script src="js/certificates.js?v16"></script>
     <!--<script src="js/certificates-splitter.js?v4"></script>-->
 
     <script>

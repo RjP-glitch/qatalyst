@@ -531,8 +531,7 @@ let findReplaceRules = [];
 let resultsData = null;
 let speakerNames = {};
 let lastConsolidated = null;
-let replaceImportId = null;
-let replaceProgramId = null;
+let replaceImportId = new URLSearchParams(window.location.search).get('replace_import_id');
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1456,27 +1455,24 @@ function findBestSavedConfigByStructure(liveSheets, configs) {
 async function hydrateConfigsForAutoMatch(configs) {
     if (!Array.isArray(configs) || !configs.length) return [];
 
-    const normalized = await Promise.all(configs.map(async item => {
-        const parsedInline = getParsedSavedConfig(item?.config || item?.config_json);
-        if (parsedInline?.sheets) {
-            return { ...item, config: parsedInline };
+    // Fetch all mapping bodies together. The old per-ID Promise.all opened one
+    // PHP request (and potentially one fresh DB connection) for every saved config.
+    try {
+        const res = await fetch(CONFIG.API_URL + '/column_configs.php?full=1');
+        if (!res.ok) throw new Error('Server error: HTTP ' + res.status);
+        const data = await res.json();
+        if (data.success && Array.isArray(data.configs)) {
+            return data.configs.map(item => ({
+                ...item,
+                config: getParsedSavedConfig(item?.config || item?.config_json),
+            }));
         }
+    } catch (err) {
+        console.warn('[hydrateConfigsForAutoMatch] bulk config load failed:', err);
+    }
 
-        try {
-            const res = await fetch(CONFIG.API_URL + '/column_configs.php?id=' + item.id);
-            const data = await res.json();
-            const parsedFull = getParsedSavedConfig(data?.config?.config);
-            if (parsedFull?.sheets) {
-                return { ...item, config: parsedFull };
-            }
-        } catch (_) {
-            // Keep original item; matching will skip if config is unavailable.
-        }
-
-        return item;
-    }));
-
-    return normalized;
+    // Preserve file-name matching metadata if the bulk request is unavailable.
+    return configs;
 }
 
 async function proceedToCompute() {
@@ -2564,8 +2560,12 @@ async function openSaveModal() {
     const urlParams = new URLSearchParams(window.location.search);
     const linkedWorkshopId  = urlParams.get('workshop_id');
     const linkedDayLabel    = urlParams.get('day_label') || '';
-    replaceImportId   = urlParams.get('replace_import_id');   // set when replacing a day
-    replaceProgramId  = urlParams.get('replace_program_id');  // old program_id to unlink
+
+    const saveSubmitBtn = document.getElementById('saveSubmitBtn');
+    if (linkedWorkshopId && !replaceImportId && saveSubmitBtn.dataset.lastProgramId) {
+        document.getElementById('saveModal').classList.add('modal--open');
+        return;
+    }
 
     const titleEl = document.getElementById('meta_title');
     const memoEl  = document.getElementById('meta_division_memo');
@@ -2757,6 +2757,7 @@ async function submitSave(e) {
     e.preventDefault();
     const saveSubmitBtn = document.getElementById('saveSubmitBtn');
     const saveStatus = document.getElementById('saveStatus');
+    if (saveSubmitBtn.disabled) return;
     saveSubmitBtn.disabled = true;
     saveSubmitBtn.textContent = 'Saving...';
     saveStatus.hidden = true;
@@ -2794,15 +2795,8 @@ async function submitSave(e) {
         return;
     }
 
-    // Read day_label from URL param (container mode) or leave empty (standalone)
     const urlParams = new URLSearchParams(window.location.search);
-    const dayLabel = decodeURIComponent(urlParams.get('day_label') || '');
-    // FIX: Priority order matters here.
-    // 1. dayLabel from the URL — set by addDayImport(), always correct (e.g. "Day 2")
-    // 2. Server's consolidated day label — fallback only; process.php may return
-    //    "Day 1" regardless of actual sheet name, so it must NOT take priority
-    // 3. 'Day 1' — last resort for standalone imports with no URL param
-    // The old order (server first) was the root cause: Day 2 was saved as Day 1.
+    const dayLabel = urlParams.get('day_label') || '';
     const firstDay = dayLabel || resultsData.consolidated?.days?.[0]?.day || 'Day 1';
 
     const SKIP_EMAILS_SAVE = new Set(['anonymous', 'n/a', 'na', 'none', '-', '']);
@@ -2845,8 +2839,8 @@ async function submitSave(e) {
         filename: selectedFile ? selectedFile.name : '',
         questionCategoryMap: resultsData.questionCategoryMap || {},
         workshop_id: workshopId,
-        day_label: firstDay,  // FIX: always a valid "Day N" string, never undefined/empty
-        replace_import_id: replaceImportId || null,  // pass so save.php inherits correct day_number
+        day_label: dayLabel,
+        replace_import_id: replaceImportId,
     };
     try {
         const json = await fetchApiJsonOrThrow(CONFIG.API_URL + '/save.php', {
@@ -2858,27 +2852,20 @@ async function submitSave(e) {
             const s = json.stats;
             saveSubmitBtn.dataset.lastProgramId = json.program_id;
 
-            // In replace mode: remove the old program_imports link now that the
-            // new import has been saved and linked successfully.
-            if (replaceImportId && workshopId) {
-                try {
-                    await fetch(`${CONFIG.API_URL}/programs.php?program_imports=1&id=${replaceImportId}`, {
-                        method: 'DELETE',
-                        credentials: 'include'
-                    });
-                } catch (_) { /* non-fatal — old link stays but new one is added */ }
-            }
+            // Re-saving a replacement targets the link returned by the server.
+            if (replaceImportId && json.import_id) replaceImportId = json.import_id;
 
-            // In container mode: offer to import the next day immediately
-            const nextDayNum = (parseInt(urlParams.get('day_label')?.match(/\d+/)?.[0] || '1')) + 1;
-            const nextDayLabel = encodeURIComponent('Day ' + nextDayNum);
+            const nextDayNum = Number(json.next_day_number);
+            const nextDayParams = new URLSearchParams({
+                workshop_id: workshopId, day_label: `Day ${nextDayNum}`, page: meta.page,
+            });
 
             const returnBtn = workshopId
                 ? `<button onclick="window.location.href='${_PAGE_BACK}'" style="margin-top:8px;margin-right:8px;padding:6px 14px;background:#6b7280;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:500;"><i class="fa-solid fa-arrow-left"></i> Back to Programs</button>`
                 : '';
 
-            const nextDayBtn = (workshopId && !replaceImportId)
-                ? `<button onclick="window.location.href='import-excell.html?workshop_id=${workshopId}&day_label=${nextDayLabel}'" style="margin-top:8px;margin-right:8px;padding:6px 14px;background:#15803d;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:500;"><i class="fa-solid fa-file-import"></i> Import Day ${nextDayNum}</button>`
+            const nextDayBtn = (workshopId && !replaceImportId && nextDayNum > 0)
+                ? `<button onclick="window.location.href='import-excell.html?${nextDayParams}'" style="margin-top:8px;margin-right:8px;padding:6px 14px;background:#15803d;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:500;"><i class="fa-solid fa-file-import"></i> Import Day ${nextDayNum}</button>`
                 : '';
 
             saveStatus.className = 'save-status save-status--ok';
@@ -2892,8 +2879,9 @@ async function submitSave(e) {
                 '<i class="fa-solid fa-chart-line"></i> View in Dashboard</button>';
             saveStatus.hidden = false;
 
-            saveSubmitBtn.textContent = 'Re-save to Database';
-            saveSubmitBtn.disabled = false;
+            const addedDay = workshopId && !replaceImportId;
+            saveSubmitBtn.textContent = addedDay ? 'Day Import Saved' : 'Re-save to Database';
+            saveSubmitBtn.disabled = Boolean(addedDay);
             saveSubmitBtn.style.background = 'linear-gradient(135deg,#6366f1,#8b5cf6)';
 
             document.getElementById('saveBtn').textContent = 'Saved to Database';

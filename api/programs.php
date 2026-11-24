@@ -299,7 +299,7 @@ function handleGet($pdo, $userId) {
                 FROM program_imports pi
                 LEFT JOIN evaluation_programs ep ON ep.id = pi.program_id
                 WHERE pi.workshop_id IN ($placeholders)
-                ORDER BY pi.id ASC
+                ORDER BY pi.day_number ASC, pi.id ASC
             ");
             $impStmt->execute(array_values($containerIds));
             $allImports = $impStmt->fetchAll(PDO::FETCH_ASSOC);

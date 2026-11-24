@@ -1252,34 +1252,26 @@ function closeProgramModal() {
 	State.originalDays = null;
 }
 
-/**
- * Navigate to import-excell.html pre-linked to a container program.
- * Finds the lowest missing day number so deleting Day 2 then adding
- * a new import correctly labels it "Day 2" rather than COUNT+1.
- */
-function addDayImport(workshopId) {
-	fetch(`${API_URL}/programs.php?program_imports=1&workshop_id=${workshopId}`, {
-		credentials: 'include'
-	})
-	.then(r => r.json())
-	.then(j => {
-		const imports = Array.isArray(j.data) ? j.data : [];
-		// Collect existing day numbers (parsed from day_label e.g. "Day 2" → 2)
-		const usedNums = new Set(
-			imports.map(imp => {
-				const m = String(imp.day_label || '').match(/\d+/);
-				return m ? parseInt(m[0]) : null;
-			}).filter(n => n !== null)
-		);
-		// Find the lowest positive integer not already used
-		let nextNum = 1;
-		while (usedNums.has(nextNum)) nextNum++;
-		const dayLabel = encodeURIComponent('Day ' + nextNum);
-		window.location.href = `import-excell.html?workshop_id=${workshopId}&day_label=${dayLabel}&page=${encodeURIComponent(PAGE_KEY || 'qatame')}`;
-	})
-	.catch(() => {
-		window.location.href = `import-excell.html?workshop_id=${workshopId}&day_label=Day%201&page=${encodeURIComponent(PAGE_KEY || 'qatame')}`;
-	});
+async function addDayImport(workshopId) {
+	try {
+		const response = await fetch(`${API_URL}/programs.php?program_imports=1&workshop_id=${workshopId}`, {
+			credentials: 'include'
+		});
+		const result = await response.json();
+		if (!response.ok || !result.success || !Array.isArray(result.data)) {
+			throw new Error(result.message || 'Failed to load linked day imports.');
+		}
+		const usedDays = new Set(result.data.map(imp => {
+			const label = String(imp.day_label || '').trim().match(/^Day ([1-9][0-9]*)$/i);
+			return Number(label ? label[1] : imp.day_number);
+		}));
+		let nextDay = 1;
+		while (usedDays.has(nextDay)) nextDay++;
+		const params = new URLSearchParams({ workshop_id: workshopId, day_label: `Day ${nextDay}`, page: PAGE_KEY || 'qatame' });
+		window.location.href = `import-excell.html?${params}`;
+	} catch (error) {
+		showToast('error', error.message || 'Failed to load linked day imports.');
+	}
 }
 
 /**
@@ -1367,12 +1359,13 @@ async function saveImportDates(programId, workshopId) {
 
 /**
  * Replace a linked day import — navigates to import-excell.html with the
- * same day label but marks the old program_imports row for replacement.
- * On save, the old link is deleted and the new import is linked in its place.
+ * same day label and the ID of the selected link.
  */
-function replaceImport(importId, workshopId, dayLabel, oldProgramId) {
-	const label = encodeURIComponent(dayLabel);
-	window.location.href = `import-excell.html?workshop_id=${workshopId}&day_label=${label}&replace_import_id=${importId}&replace_program_id=${oldProgramId}&page=${encodeURIComponent(PAGE_KEY || 'qatame')}`;
+function replaceImport(importId, workshopId, dayLabel) {
+	const params = new URLSearchParams({
+		workshop_id: workshopId, day_label: dayLabel, replace_import_id: importId, page: PAGE_KEY || 'qatame',
+	});
+	window.location.href = `import-excell.html?${params}`;
 }
 
 // ─── 9. TABS ───────────────────────────────────────────────────────────────
@@ -1727,7 +1720,7 @@ async function viewProgram(id) {
 					</div>`;
 				populateDaySelectors([]);
 				switchViewTab('overview');
-				document.getElementById('viewProgramModal').classList.add('active');
+				showProgramViewModal();
 				return;
 			}
 
@@ -1795,9 +1788,10 @@ async function viewProgram(id) {
 				</div>
 				${p.linked_imports.map((imp, i) => {
 					const avg = imp.overall_average ? parseFloat(imp.overall_average).toFixed(2) : '—';
+					const dayLabel = imp.day_label || `Day ${imp.day_number || i + 1}`;
 					return `<div class="day-detail" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
 						<div style="flex:1;min-width:0;">
-							<strong>${escapeHtml(imp.day_label || `Day ${i + 1}`)}</strong>
+							<strong>${escapeHtml(dayLabel)}</strong>
 							<span style="font-size:12px;color:#6b7280;margin-left:8px;word-break:break-all;">${escapeHtml(imp.source_filename || '')}</span><br>
 							<small>${imp.total_responses || 0} responses</small>
 							&nbsp;·&nbsp;<small>Avg: <strong style="color:#1e3a8a;">${avg}</strong></small>
@@ -1815,13 +1809,13 @@ async function viewProgram(id) {
 							</div>
 						</div>
 						<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-							<a href="workshop-dashboard.html?program_id=${imp.program_id}&day_label=${encodeURIComponent(imp.day_label || `Day ${i + 1}`)}&page=${encodeURIComponent(PAGE_KEY || 'qatame')}" style="font-size:12px;color:#3b82f6;text-decoration:none;white-space:nowrap;padding:4px 8px;border:1px solid #bfdbfe;border-radius:6px;">
+							<a href="workshop-dashboard.html?program_id=${imp.program_id}&day_label=${encodeURIComponent(dayLabel)}&page=${encodeURIComponent(PAGE_KEY || 'qatame')}" style="font-size:12px;color:#3b82f6;text-decoration:none;white-space:nowrap;padding:4px 8px;border:1px solid #bfdbfe;border-radius:6px;">
 								<i class="fa-solid fa-chart-pie"></i> Dashboard
 							</a>
-							<button onclick="replaceImport(${imp.id}, ${id}, '${escapeAttr(imp.day_label || `Day ${i+1}`)}', ${imp.program_id})" title="Replace this day's Excel file" style="padding:4px 8px;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;border-radius:6px;cursor:pointer;font-size:12px;white-space:nowrap;">
+							<button onclick="replaceImport(${imp.id}, ${id}, '${escapeAttr(dayLabel)}')" title="Replace this day's Excel file" style="padding:4px 8px;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;border-radius:6px;cursor:pointer;font-size:12px;white-space:nowrap;">
 								<i class="fa-solid fa-rotate"></i> Replace
 							</button>
-							<button onclick="deleteImport(${imp.id}, ${id}, '${escapeAttr(imp.day_label || `Day ${i+1}`)}')" title="Remove this day import" style="padding:4px 8px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;border-radius:6px;cursor:pointer;font-size:12px;white-space:nowrap;">
+							<button onclick="deleteImport(${imp.id}, ${id}, '${escapeAttr(dayLabel)}')" title="Remove this day import" style="padding:4px 8px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;border-radius:6px;cursor:pointer;font-size:12px;white-space:nowrap;">
 								<i class="fa-solid fa-trash"></i>
 							</button>
 						</div>
@@ -1858,7 +1852,7 @@ async function viewProgram(id) {
 
 		populateDaySelectors(daysForSelector);
 		switchViewTab('overview');
-		document.getElementById('viewProgramModal').classList.add('active');
+		showProgramViewModal();
 
 		// Background loads — both paths use the same functions;
 		// State.isRecord controls which API endpoint they hit internally.
@@ -1867,6 +1861,31 @@ async function viewProgram(id) {
 		// For overview averages: container uses program_id (record path), system uses workshop_id
 		loadOverviewCategoryAverages(State.viewingId, State.isRecord);
 	} catch (_) { showAlert('error', 'Failed to load program details'); }
+}
+
+function showProgramViewModal() {
+	const modal = document.getElementById('viewProgramModal');
+	const footer = modal.querySelector('.modal-footer');
+	const program = State.workshopData;
+	const isWorkshop = program.program_type === 'container' || program.source !== 'excel';
+	const params = new URLSearchParams(isWorkshop
+		? { workshop_id: program.id || State.viewingId }
+		: { program_id: program.eval_program_id || State.viewingId });
+	const destinations = [
+		{ page: 'speaker-roster.html', permission: 'speakers', label: 'Speaker Roster', icon: 'fa-person-chalkboard' },
+		{ page: 'certificate.html', permission: 'certificates', label: 'Certificates', icon: 'fa-certificate' },
+	];
+
+	footer.querySelectorAll('.program-view-shortcut').forEach(link => link.remove());
+	const links = destinations.filter(({ permission }) => window.Permissions?.has(permission)).map(destination => {
+		const link = document.createElement('a');
+		link.className = 'btn-secondary program-view-shortcut';
+		link.href = `${destination.page}?${params}`;
+		link.innerHTML = `<i class="fa-solid ${destination.icon}" aria-hidden="true"></i> ${destination.label}`;
+		return link;
+	});
+	footer.prepend(...links);
+	modal.classList.add('active');
 }
 
 function closeViewModal() {
@@ -8006,7 +8025,7 @@ async function viewRecord(id) {
 
 		populateDaySelectors(recordDays);
 		switchViewTab('overview');
-		document.getElementById('viewProgramModal').classList.add('active');
+		showProgramViewModal();
 		loadWorkshopResponses();
 		loadMonitoringData();
 	} catch (_) { showAlert('error', 'Failed to load record details'); }

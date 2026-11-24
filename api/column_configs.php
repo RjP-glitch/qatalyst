@@ -56,6 +56,19 @@ try {
             $row['config'] = json_decode($row['config_json'], true);
             unset($row['config_json']);
             echo json_encode(['success' => true, 'config' => $row]);
+        } elseif (!empty($_GET['full'])) {
+            // Auto-matching needs each saved mapping. Return all mappings in one
+            // request so the importer does not open one PHP/DB request per config.
+            $rows = $pdo->query(
+                "SELECT id, name, description, sheet_count, column_count, created_at, updated_at, config_json
+                   FROM column_configs ORDER BY updated_at DESC"
+            )->fetchAll();
+            foreach ($rows as &$row) {
+                $row['config'] = json_decode($row['config_json'], true);
+                unset($row['config_json']);
+            }
+            unset($row);
+            echo json_encode(['success' => true, 'configs' => $rows]);
         } else {
             // Return list without the heavy config_json blob
             // but include the 'file' field for auto-matching

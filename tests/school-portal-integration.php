@@ -81,7 +81,7 @@ try {
         $testDb->exec(file_get_contents($root . '/migrations/add_password_reset_attempts.sql'));
     }
     $testDb->exec(file_get_contents($root . '/migrations/create_password_reset_request_limits.sql'));
-    foreach (['two_factor_codes', 'workshop_participants', 'evaluation_questions', 'evaluation_question_categories'] as $table) {
+    foreach (['two_factor_codes', 'workshop_participants', 'evaluation_questions', 'evaluation_question_categories', 'respondent_scores', 'respondent_feedback', 'speaker_averages', 'speaker_criteria', 'category_averages', 'column_averages'] as $table) {
         $testDb->exec("CREATE TABLE `$table` LIKE `" . str_replace('`', '``', DB_NAME) . "`.`$table`");
     }
     $testDb->exec("INSERT INTO districts (id, name) VALUES (1, 'DISTRICT 1'), (2, 'DISTRICT 2')");
@@ -99,7 +99,7 @@ try {
     $testDb->exec("INSERT INTO school_submissions (id, user_id, school_id, district_id, type, title, file_name, file_path) VALUES (1, 2, 1, 1, 'calendar', 'Old Submission Title', 'fixture.pdf', 'fixture.pdf')");
 
     foreach (['api', 'config', 'helpers', 'models'] as $folder) mkdir($runtime . '/' . $folder, 0700, true);
-    foreach (['config/security.php', 'config/auth_middleware.php', 'config/school_portal.php', 'config/audit_log.php', 'config/audit_operations.php', 'helpers/SchoolVerification.php', 'helpers/SchoolSubmissionFile.php', 'helpers/FileEncryption.php', 'models/User.php', 'api/Response.php'] as $file) copy($root . '/' . $file, $runtime . '/' . $file);
+    foreach (['config/security.php', 'config/auth_middleware.php', 'config/school_portal.php', 'config/audit_log.php', 'config/audit_operations.php', 'config/category_matching.php', 'config/report_averages.php', 'helpers/SchoolVerification.php', 'helpers/SchoolSubmissionFile.php', 'helpers/FileEncryption.php', 'models/User.php', 'api/Response.php'] as $file) copy($root . '/' . $file, $runtime . '/' . $file);
     foreach (glob($root . '/api/*.php') as $file) copy($file, $runtime . '/api/' . basename($file));
     copy($root . '/models/PasswordResetToken.php', $runtime . '/models/PasswordResetToken.php');
     file_put_contents($runtime . '/config/database.php', <<<'PHP'
@@ -155,6 +155,58 @@ PHP);
         sort($titles);
         check($titles === ['Container ' . $page, 'Import ' . $page], $page . ' returns its container and import without mixing other pages');
     }
+
+    $workshopId = (int)scalar("SELECT id FROM workshops WHERE page = 'qatame'");
+    $otherWorkshopId = (int)scalar("SELECT id FROM workshops WHERE page = 'qms'");
+    $dayPayload = static function (string $day, string $filename, string $name, ?int $targetWorkshopId = null) use ($workshopId): array {
+        return [
+            'meta' => ['title' => 'Same workshop title', 'page' => 'qatame'],
+            'filename' => $filename,
+            'workshop_id' => $targetWorkshopId ?? $workshopId,
+            'day_label' => $day,
+            'respondents' => [['day' => $day, 'fullname' => $name, 'average' => 4]],
+            'consolidated' => ['days' => [['day' => $day]]],
+        ];
+    };
+    $dayTwoPayload = $dayPayload('Day 2', 'responses.xlsx', 'Day Two Original');
+    $dayTwo = request('save.php', 'POST', $dayTwoPayload, $sdo);
+    expectStatus($dayTwo, 200, 'Excel saves Day 2 even when Day 1 is missing');
+    check($dayTwo['json']['next_day_number'] === 1, 'Excel suggests the missing Day 1');
+    $dayTwoProgram = $dayTwo['json']['program_id'];
+    $dayTwoImport = $dayTwo['json']['import_id'];
+    $testDb->prepare('UPDATE program_imports SET day_number = 1 WHERE id = ?')->execute([$dayTwoImport]);
+
+    $dayOnePayload = $dayPayload('Day 1', 'responses.xlsx', 'Day One Original');
+    $dayOne = request('save.php', 'POST', $dayOnePayload, $sdo);
+    expectStatus($dayOne, 200, 'Add Day Import saves Day 1 alongside Day 2 with the same filename and title');
+    $dayOneProgram = $dayOne['json']['program_id'];
+    $links = request('programs.php?program_imports=1&workshop_id=' . $workshopId, 'GET', null, $sdo)['json']['data'];
+    check(array_column($links, 'day_label') === ['Day 1', 'Day 2'] && $dayOne['json']['next_day_number'] === 3, 'Linked days are ordered and the next available day is suggested');
+    expectStatus(request('save.php', 'POST', $dayTwoPayload, $sdo), 409, 'Add Day Import refuses to overwrite an occupied day');
+    $otherDayOne = request('save.php', 'POST', $dayPayload('Day 1', 'responses.xlsx', 'Other Workshop Day One', $otherWorkshopId), $sdo);
+    expectStatus($otherDayOne, 200, 'A different workshop can import a workbook with the same filename');
+    expectStatus(request('save.php', 'POST', $dayPayload('Day 2', 'other.xlsx', 'Other Workshop Day Two', $otherWorkshopId), $sdo), 200, 'Day 2 can use the same title as Day 1 with a different filename');
+    check(scalar('SELECT respondent_name FROM respondents WHERE program_id = ?', [$otherDayOne['json']['program_id']]) === 'Other Workshop Day One', 'Adding Day 2 preserves Day 1 with a matching title');
+    $standalone = $dayOnePayload;
+    $standalone['workshop_id'] = null;
+    expectStatus(request('save.php', 'POST', $standalone, $sdo), 200, 'Standalone import can use a linked day filename');
+
+    $wrongWorkshop = $dayPayload('Day 2', 'other.xlsx', 'Wrong replacement', $otherWorkshopId);
+    $wrongWorkshop['replace_import_id'] = $dayTwoImport;
+    expectStatus(request('save.php', 'POST', $wrongWorkshop, $sdo), 409, 'A day from another workshop cannot be replaced');
+    $replaceDayTwo = $dayPayload('Day 2', 'replacement.xlsx', 'Day Two Replacement');
+    $replaceDayTwo['replace_import_id'] = $dayTwoImport;
+    $invalidReplacement = $replaceDayTwo;
+    $invalidReplacement['meta']['sequence_number'] = 'invalid';
+    expectStatus(request('save.php', 'POST', $invalidReplacement, $sdo), 400, 'A failed replacement rolls back');
+    check(scalar('SELECT respondent_name FROM respondents WHERE program_id = ?', [$dayTwoProgram]) === 'Day Two Original', 'Day 2 responses survive a failed replacement');
+    $replacement = request('save.php', 'POST', $replaceDayTwo, $sdo);
+    expectStatus($replacement, 200, 'Replace saves the selected day in one request');
+    $links = request('programs.php?program_imports=1&workshop_id=' . $workshopId, 'GET', null, $sdo)['json']['data'];
+    check(array_map('intval', array_column($links, 'program_id')) === [$dayOneProgram, $replacement['json']['program_id']], 'Replacing Day 2 preserves the Day 1 link');
+    check(scalar('SELECT respondent_name FROM respondents WHERE program_id = ?', [$dayOneProgram]) === 'Day One Original', 'Day 1 responses survive imports and replacement');
+    expectStatus(request('save.php', 'POST', $replaceDayTwo, $sdo), 409, 'A stale Replace request cannot replace the new import');
+
     expectStatus(request('programs.php?page=qatame', 'GET', null, $sdo . '; ' . $public), 200, 'Program pages use the SDO identity when both cookies exist');
     expectStatus(request('programs.php?page=qatame', 'GET', null, '', ['Authorization: Bearer sdo-fixture']), 200, 'Programs accept a valid SDO bearer token');
     expectStatus(request('programs.php?page=qatame'), 401, 'Anonymous users cannot read programs');

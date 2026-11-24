@@ -159,6 +159,24 @@
             font-size: 0.88em;
         }
 
+        .manual-content figure {
+            margin: 16px 0;
+        }
+
+        .manual-content figure img {
+            display: block;
+            max-width: 100%;
+            height: auto;
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+        }
+
+        .manual-content figcaption {
+            margin-top: 6px;
+            color: #4b5563;
+            font-size: 0.82rem;
+        }
+
         .manual-content .error {
             color: #9f1239;
             background: #fff1f2;
@@ -184,7 +202,7 @@
         <header class="manual-header">
             <div class="title-wrap">
                 <h1><i class="fa-solid fa-book-open"></i> School Portal User Manual</h1>
-                <p>Guide for school-side registration, submissions, and calendar workflows.</p>
+                <p>Guide for tuition fee submissions, school calendars, and school permit applications.</p>
             </div>
             <div class="actions">
                 <a class="btn btn-secondary" href="school-portal-dashboard.html"><i class="fa-solid fa-arrow-left"></i> Back to Dashboard</a>
@@ -239,6 +257,16 @@
 
                 if (!line) {
                     closeLists();
+                    continue;
+                }
+
+                const figure = line.match(/^!\[([^\]]+)\]\((images\/manual-school-portal-[a-z-]+\.png)\)$/);
+                if (figure) {
+                    closeLists();
+                    const [, alt, src] = figure;
+                    const description = escapeHtml(alt);
+                    out.push('<figure><img src="' + src + '" alt="' + description + '" loading="lazy">' +
+                        '<figcaption>' + description + '</figcaption></figure>');
                     continue;
                 }
 

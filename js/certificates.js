@@ -155,7 +155,7 @@ function toggleSubmenu(menuName) {
 // ═══════════════════════════════════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', async () => {
     if (!(await checkAuthentication())) return;
-    loadWorkshopsGrid();
+    loadWorkshopsGrid(true);
 });
 
 
@@ -281,7 +281,7 @@ async function logout() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // WORKSHOPS GRID  (the new landing view)
 // ═══════════════════════════════════════════════════════════════════════════════
-async function loadWorkshopsGrid() {
+async function loadWorkshopsGrid(openFromUrl = false) {
     showView('workshops');
     wgCurrentPage = 1;
     const grid = document.getElementById('workshopsGrid');
@@ -301,6 +301,13 @@ async function loadWorkshopsGrid() {
         }
 
         renderWorkshopsGridPage();
+
+        if (openFromUrl) {
+            const params = new URLSearchParams(window.location.search);
+            const programId = params.get('program_id');
+            const id = programId || params.get('workshop_id');
+            if (id) await selectWorkshop(id, programId ? 'record' : 'workshop');
+        }
 
     } catch (err) {
         grid.innerHTML = `<div class="wg-empty" style="color:#dc2626;"><i class="fa-solid fa-circle-exclamation"></i><p>${esc(err.message)}</p></div>`;
@@ -426,7 +433,8 @@ function workshopCard(w) {
         participantLine = `<span class="wg-card-participants"><i class="fa-solid fa-users"></i> ${total} participants</span>`;
     }
 
-    return `<div class="wg-card" onclick="selectWorkshop('${w.id}')">
+    return `<div class="wg-card" data-program-id="${escapeHtml(w.id)}" data-source-type="${escapeHtml(w.source_type)}"
+        onclick="selectWorkshop(this.dataset.programId, this.dataset.sourceType)">
         <div class="wg-card-top">
             <span class="wg-status ${statusCls}">${statusLbl}</span>
             <span class="wg-days">${w.total_days} day${w.total_days > 1 ? 's' : ''}</span>
@@ -444,8 +452,8 @@ function workshopCard(w) {
     </div>`;
 }
 
-async function selectWorkshop(id) {
-    currentWorkshop = allWorkshops.find(w => w.id == id);
+async function selectWorkshop(id, sourceType) {
+    currentWorkshop = allWorkshops.find(w => String(w.id) === String(id) && w.source_type === sourceType);
     if (!currentWorkshop) return;
 
     showView('participants');
@@ -465,7 +473,8 @@ function renderWorkshopHeader() {
     const start = w.start_date ? new Date(w.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     const end = w.end_date ? new Date(w.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     const dates = (w.start_date === w.end_date || !w.end_date) ? start : `${start} – ${end}`;
-    const statusCls = { completed: 'ws-pill--completed', ongoing: 'ws-pill--ongoing', upcoming: 'ws-pill--upcoming', cancelled: 'ws-pill--cancelled' }[w.status] || '';
+    const status = w.status || 'unknown';
+    const statusCls = { completed: 'ws-pill--completed', ongoing: 'ws-pill--ongoing', upcoming: 'ws-pill--upcoming', cancelled: 'ws-pill--cancelled' }[status] || '';
 
     document.getElementById('wsTitle').textContent = w.title;
     document.getElementById('wsMemo').textContent = w.division_memo || '';
@@ -473,7 +482,7 @@ function renderWorkshopHeader() {
     const statusEl = document.getElementById('wsStatus');
     statusEl.classList.remove('ws-pill--completed', 'ws-pill--ongoing', 'ws-pill--upcoming', 'ws-pill--cancelled');
     if (statusCls) statusEl.classList.add(statusCls);
-    statusEl.textContent = w.status.charAt(0).toUpperCase() + w.status.slice(1);
+    statusEl.textContent = status.charAt(0).toUpperCase() + status.slice(1);
 }
 
 function goBackToWorkshops() {
@@ -1257,6 +1266,29 @@ async function deleteFile(id) {
 }
 
 // ── Upload ─────────────────────────────────────────────────────────────────────
+function openUploadFileModal() {
+    if (!currentWorkshop) { showToast('Select a program first', 'warning'); return; }
+
+    const daySelect = document.getElementById('uf-day');
+    const labels = new Set();
+    for (const day of currentWorkshop.day_counts || []) {
+        const label = day.day_label?.trim() || (day.day_number > 0 ? `Day ${day.day_number}` : '');
+        if (label && label !== 'All Days') labels.add(label);
+    }
+
+    const days = [...labels];
+    if (currentWorkshop.source_type === 'record') {
+        days.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    }
+    daySelect.replaceChildren(
+        new Option('All Days', 'All Days', true, true),
+        ...days.map(label => new Option(label, label))
+    );
+
+    closeModal('filesModal');
+    openModal('uploadFileModal');
+}
+
 function handleDragOver(e) { e.preventDefault(); document.getElementById('uploadZone').classList.add('drag-over'); }
 function handleDragLeave(e) { document.getElementById('uploadZone').classList.remove('drag-over'); }
 function handleDrop(e) {

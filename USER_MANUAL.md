@@ -1,7 +1,7 @@
 # QATALYST User Manual
 
 Version: 1.4.0
-Last updated: November 6, 2026
+Last updated: November 24, 2026
 
 This manual is for QATALYST (QRES) staff and school portal users. It covers common tasks for managing programs, school submissions, reports, and monitoring.
 
@@ -101,11 +101,11 @@ Use the search bar to filter programs by title, division memo, venue, or propone
 
 ### A. Create a new program (container)
 
-![Add New Program form](images/manual-program-create.png)
+![Add New Program form showing Program Title, Division Memo, Status, Unit, and Nature of Event](images/manual-program-create.png)
 
 1. Open Programs / Workshops.
 2. Click Add New Program.
-3. Fill required fields:
+3. Fill in the program fields. Scroll inside the form to reach Proponent/s, the dates, and the remaining fields.
    - Program title
    - Division memo
    - Status
@@ -114,7 +114,7 @@ Use the search bar to filter programs by title, division memo, venue, or propone
    - Proponent/s
    - Start and end dates
    - Venue
-   - Total participants (optional)
+   - Expected Total Participants (optional)
    - Description (optional)
 4. Click Save Program.
 
@@ -221,9 +221,8 @@ Use it to:
 - Select a specific day or All Days Combined from the day selector.
 - Click Generate Preview to render the QAME report inline.
 - Export Word to download the full QAME report as a formatted .docx file (with DepEd header, category indicator tables, speaker sections, participant feedback, rating scale legends, and signatory block).
-- Export Excel to export all response and average data as a multi-sheet workbook.
+- Select **Export Consolidated** to download response and average data as a multi-sheet Excel workbook.
 - Export PowerPoint to generate a presentation with the evaluation dashboard, indicator scores, and participant feedback slides.
-- Generate AI Summary to produce an AI-generated summary from participant feedback (requires the AI feature to be configured).
 
 The report reflects the selected day. For All Days Combined, data is aggregated across all linked imports.
 
@@ -312,13 +311,6 @@ The Checklist module tracks document submission status for private schools acros
 
 Related page:
 - checklist.html
-
-### QR Generator
-
-The QR Generator page lets staff create QR codes for program links and other evaluation shortcuts.
-
-Related page:
-- qr-generator.html
 
 #### School Type Tabs
 
@@ -416,30 +408,46 @@ Each school card has a **⋮** (actions) menu. Clicking it opens a small menu wh
 
 ---
 
+### QR Generator
+
+The QR Generator page lets staff create QR codes for program links and other evaluation shortcuts.
+
+Related page:
+- qr-generator.html
+
 ### School Submissions (All Documents Submitted)
-- Review all school-submitted documents across types.
-- Use the status tabs, search field, and document-type filter to find records, then open a record to view details.
-- Update document status and add remarks.
-- Preview files, print calendar previews, and download documents (including calendar DOCX when supported).
-- A unified school calendar package appears as one submission and lists all included levels. Its preview shows each level calendar, and its PDF export includes every level. The package shares one SDO review status and correction cycle.
 
-![School Submissions page showing the status tabs, search and type filters, and a released tuition fee record](images/manual-school-submissions.png)
+Use the search field and document-type filter to find a submission. The main tabs follow the review sequence from **Pending Review** through **Indorsed to RO**, **Approved**, and **Released**. Open **Review Activity** for **Edit Requested**, **Returned**, and **History**.
 
-Common statuses include:
-- Pending Review
-- Approved
-- Returned for Correction
-- For Endorsement
-- Released to School
+![School Submissions showing the four status tabs and the separate Review Activity section](images/manual-school-submissions.png)
+
+#### Open a submission and its files
+
+- Open a record to see the school, education levels, submitter, document details, and files. Select a submitted document or an individual attachment to open it in a new tab.
+- A multi-file permit application appears as one record. Open each file from **Files in this Application**. A status change applies to all files in that application.
+- A unified school calendar package appears as one record with all included levels. The calendars share one review status and correction cycle. The generated PDF includes every level.
+
+![A multi-file permit submission showing individual file links, Return for Correction, and the forward arrow](images/manual-school-submission-details.png)
+
+#### Advance, return, or approve an edit request
+
+- Use the forward arrow in **Submission Details**. Select **For Endorsement** to indorse a pending submission, **Approve** after indorsement, or **Release to School** after approval.
+- To ask the school for corrections, select **Return for Correction**, enter the required **Reason for return**, and select **Return Submission**. The submission returns to **Pending Review** after the school corrects and resubmits it.
+- Review edit requests under **Review Activity → Edit Requested**. If you approve a request, the school can edit and resubmit.
+- For tuition filings flagged **Baseline verification required**, verify the submitted current fees against the school's prior approved records before confirming approval.
+
+#### Open a saved indorsement
+
+Forwarding a supported submission saves its numbered indorsement. Open **Download Saved Indorsement**, choose **Edit or Download** beside the letter, and use **Save** to keep edits or **Download .docx** to download the Word file. When a corrected submission is indorsed again, the system saves the next numbered letter and keeps the prior ones available.
 
 Related page:
 - documents-submitted-all.html
 
 ### School Portal Pages
 
-The school portal includes separate pages for registration, verification, announcements, dashboard activity, calendar and tuition submissions, profile management, and portal-facing documentation.
+The school portal includes registration, verification, announcements, dashboard activity, calendar and tuition submissions, school permit applications, and profile management.
 
-For school-side instructions, open **School Portal User Manual**. It covers tuition fee baseline checks, school-year selection, saving and resubmitting documents, and calendar submissions.
+For school-side instructions, open **School Portal User Manual**. It covers tuition fee baselines, multi-level calendar packages, permit applications, and how to correct and resubmit documents.
 
 Related pages:
 - school-portal.html
@@ -474,13 +482,13 @@ Related page:
 
 ### Import Excel
 
-![Excel Importer with the file upload area and workflow tabs](images/manual-import-excel.png)
+![Excel Importer showing Choose file, Prepare your file, and the Saved configurations shortcut](images/manual-import-excel.png)
 
-- On **Import & Map**, choose **Import New File** or drag an `.xlsx`, `.xls`, or `.csv` file into the upload area.
-- Review the detected columns in the **Column Configurator** and map them to the fields and evaluation categories. Review any warning about new or changed columns before continuing.
-- Use a saved column configuration for a repeat import. The importer can automatically apply the best matching configuration when the incoming columns are similar, and will flag columns that still need review.
+- On **Import & Map**, select **Choose file** or drag an `.xlsx`, `.xls`, or `.csv` file into the upload area. Put headers in the first row. Use a separate worksheet for each evaluation day in a multi-day workbook.
+- Review the detected columns and map them to respondent fields and evaluation categories. Check any warnings about new or changed columns before continuing.
+- Use **Saved configurations** beside the upload area or open **Settings → Saved Configurations** to find saved mappings. Use **Save Config** after mapping a file to reuse that mapping. The importer can automatically apply a matching configuration and flag columns that still need review.
 - Continue to **Compute & Results** to calculate the results, review the output, and save it to the database or export it.
-- Use **Settings** to adjust import rules and manage saved configurations. Select **Take a Tour** in the page header for the guided walkthrough.
+- Use the importer's **Settings** for **Find & Replace Rules**, **Respondent Info Columns**, and **Skip Sheets**. Manage score ranges and labels in **Main Settings → Rating Scales**. Select **Take a tour** in the page header for the guided walkthrough.
 
 If you entered Import Excel through Add Day Import from a container program:
 - The import is linked to the selected program and saved under the provided day label (Day 1, Day 2, etc.).

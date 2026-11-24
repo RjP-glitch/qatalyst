@@ -342,9 +342,9 @@ const STEPS_AUTO = [
         position: 'right',
         section: 'columns',
         title: 'Step 1 — Import your file',
-        body: `Click <strong>Browse Files</strong> or <strong>drag & drop</strong> your <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> onto this zone.\n\nOnce you upload, the system will try to <strong>auto-match a saved column config</strong> and compute instantly — you may not need to configure anything at all!`,
+        body: `Select <strong>Choose file</strong> or <strong>drag & drop</strong> your <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> onto this zone.\n\nOnce you upload, the system will try to <strong>auto-match a saved column config</strong> and compute instantly — you may not need to configure anything at all!`,
         waitForUpload: true,
-        actionHint: { icon: '👆', text: 'Click Browse Files — the tour pauses until your file is ready' },
+        actionHint: { icon: '👆', text: 'Click Choose file — the tour pauses until your file is ready' },
     },
     {
         id: 'a-results',
@@ -404,9 +404,9 @@ const STEPS_MANUAL = [
         position: 'right',
         section: 'columns',
         title: 'Step 1 — Import your file',
-        body: `Click <strong>Browse Files</strong> or <strong>drag & drop</strong> your <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> here.\n\nAfter uploading, if the system can't auto-match a saved config, the <strong>Column Mapper</strong> will open so you can configure each column manually.`,
+        body: `Select <strong>Choose file</strong> or <strong>drag & drop</strong> your <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> here.\n\nAfter uploading, if the system can't auto-match a saved config, the <strong>Column Mapper</strong> will open so you can configure each column manually.`,
         waitForUpload: true,
-        actionHint: { icon: '👆', text: 'Click Browse Files — the tour pauses until your file is ready' },
+        actionHint: { icon: '👆', text: 'Click Choose file — the tour pauses until your file is ready' },
     },
     {
         id: 'm-sheets',

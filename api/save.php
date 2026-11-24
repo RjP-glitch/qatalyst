@@ -69,12 +69,77 @@ try {
     $qCategoryMap = $body['questionCategoryMap'] ?? [];
     $incomingFeedbackLabels = $body['feedback_labels'] ?? null;
 
-    // Detect container-linked import early: workshop_id + day_label present means
-    // this is a day import linked to a container program — program details are
-    // owned by the container and should NOT be saved/duplicated on the import record.
-    $incomingWorkshopId = !empty($body['workshop_id']) ? intval($body['workshop_id']) : null;
-    $incomingDayLabelRaw = trim($body['day_label'] ?? '');
-    $isContainerLinkedImport = ($incomingWorkshopId !== null && $incomingDayLabelRaw !== '');
+    $workshopId = !empty($body['workshop_id']) ? intval($body['workshop_id']) : null;
+    $incomingDayLabel = trim($body['day_label'] ?? '');
+    $replaceImportId = !empty($body['replace_import_id']) ? intval($body['replace_import_id']) : null;
+    $isContainerLinkedImport = $workshopId !== null;
+    if ($replaceImportId !== null && !$isContainerLinkedImport) {
+        throw new Exception('A workshop is required to replace a day import.');
+    }
+
+    $pdo = getDB();
+    $pdo->beginTransaction();
+
+    $existingProgramId = null;
+    $newImportId = null;
+    $nextDayNumber = null;
+    if ($isContainerLinkedImport) {
+        // Serialize imports for this workshop so two saves cannot claim the same day.
+        $workshopStmt = $pdo->prepare("SELECT id FROM workshops WHERE id = ? AND program_type = 'container' FOR UPDATE");
+        $workshopStmt->execute([$workshopId]);
+        if (!$workshopStmt->fetchColumn()) {
+            throw new Exception('The selected workshop is unavailable.');
+        }
+
+        $importStmt = $pdo->prepare("SELECT id, program_id, day_label, day_number FROM program_imports WHERE workshop_id = ? FOR UPDATE");
+        $importStmt->execute([$workshopId]);
+        $imports = $importStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if ($replaceImportId !== null) {
+            $oldImport = array_column($imports, null, 'id')[$replaceImportId] ?? null;
+            $oldDayLabel = trim($oldImport['day_label'] ?? '') ?: 'Day ' . ($oldImport['day_number'] ?? 1);
+            if (!$oldImport || strcasecmp($oldDayLabel, $incomingDayLabel) !== 0) {
+                throw new Exception('This day import has changed. Return to Programs and select Replace again.', 409);
+            }
+            $dayNumber = (int)$oldImport['day_number'];
+            $incomingDayLabel = $oldDayLabel;
+            $pdo->prepare('DELETE FROM program_imports WHERE id = ? AND workshop_id = ?')->execute([$replaceImportId, $workshopId]);
+
+            // A legacy link may point to a standalone record or a record used by another workshop.
+            $oldProgramStmt = $pdo->prepare("
+                SELECT ep.id FROM evaluation_programs ep
+                WHERE ep.id = ? AND ep.workshop_id = ? AND ep.source_type = 'excel'
+                  AND NOT EXISTS (SELECT 1 FROM program_imports pi WHERE pi.program_id = ep.id)
+                FOR UPDATE
+            ");
+            $oldProgramStmt->execute([$oldImport['program_id'], $workshopId]);
+            $existingProgramId = $oldProgramStmt->fetchColumn() ?: null;
+        } else {
+            if (!preg_match('/^Day ([1-9][0-9]*)$/i', $incomingDayLabel, $match)) {
+                throw new Exception('Select Add Day Import from the Programs page to choose a day.');
+            }
+            $dayNumber = (int)$match[1];
+            $incomingDayLabel = 'Day ' . $dayNumber;
+
+            // Older saves could assign a sort number that disagreed with the day label.
+            $usedDays = [];
+            $orderStmt = $pdo->prepare('UPDATE program_imports SET day_number = ? WHERE id = ?');
+            foreach ($imports as $import) {
+                $storedNumber = (int)$import['day_number'];
+                $number = preg_match('/^Day ([1-9][0-9]*)$/i', trim($import['day_label'] ?? ''), $match)
+                    ? (int)$match[1] : $storedNumber;
+                if ($number === $dayNumber) {
+                    throw new Exception("{$incomingDayLabel} already has an import. Return to Programs to add another day or use Replace.", 409);
+                }
+                if ($number !== $storedNumber) $orderStmt->execute([$number, $import['id']]);
+                $usedDays[$number] = true;
+            }
+
+            $usedDays[$dayNumber] = true;
+            $nextDayNumber = 1;
+            while (isset($usedDays[$nextDayNumber])) $nextDayNumber++;
+        }
+    }
 
     if (empty($meta['title']) && !$isContainerLinkedImport)
         throw new Exception('Training program title is required.');
@@ -82,11 +147,8 @@ try {
     // For container-linked imports, use a placeholder title derived from the day label
     // so the evaluation_programs row has a valid title (NOT NULL constraint).
     if ($isContainerLinkedImport && empty($meta['title'])) {
-        $meta['title'] = '[' . $incomingDayLabelRaw . ' Import]';
+        $meta['title'] = '[' . $incomingDayLabel . ' Import]';
     }
-
-    $pdo = getDB();
-    $pdo->beginTransaction();
 
     // Detect optional schema support (older DBs may not have this column yet)
     $hasFeedbackLabelCol = false;
@@ -127,7 +189,6 @@ try {
     // trust the labels already set by process.php and JS. Do NOT re-index from 1,
     // which was overwriting "Day 2" -> "Day 1" in the respondents table.
     // For standalone multi-day imports (no day_label), keep the positional fallback.
-    $incomingDayLabel = $incomingDayLabelRaw; // already set above from $body['day_label']
     if (!$isContainerLinkedImport) {
         // Standalone: normalize positionally (Day 1, Day 2, Day 3 ...)
         foreach ($days as $di => &$dayEntry) {
@@ -240,56 +301,27 @@ try {
     } catch (Exception $snapErr) {
     }
 
-    // $incomingWorkshopId / $isContainerLinkedImport already set above
-    $workshopId = $incomingWorkshopId;
     // source_type must match the DB enum: ('excel','online','merged')
     // All imports via the Excel importer use 'excel' regardless of workshop linkage.
     $sourceType = 'excel';
 
-    // ── Check for existing program and delete if re-saving (prevent duplicates) ──
-    // Priority 1: same filename (most reliable).
-    // Priority 2: same title + same workshop linkage (handles NULL correctly in PHP).
-    $existingProgram = null;
-
-    if ($filename) {
+    // Standalone re-saves retain filename/title matching within standalone records.
+    if (!$isContainerLinkedImport) {
         $existingStmt = $pdo->prepare("
-            SELECT id FROM evaluation_programs
-            WHERE source_type = 'excel'
-              AND source_filename = :filename
+            SELECT ep.id FROM evaluation_programs ep
+            WHERE ep.source_type = 'excel' AND ep.workshop_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM program_imports pi WHERE pi.program_id = ep.id)
+              AND ((? <> '' AND ep.source_filename = ?) OR ep.title = ?)
+            ORDER BY (? <> '' AND ep.source_filename = ?) DESC, ep.id
             LIMIT 1
+            FOR UPDATE
         ");
-        $existingStmt->execute([':filename' => $filename]);
-        $existingProgram = $existingStmt->fetch(PDO::FETCH_ASSOC);
+        $existingStmt->execute([$filename, $filename, trim($meta['title']), $filename, $filename]);
+        $existingProgramId = $existingStmt->fetchColumn() ?: null;
     }
 
-    if (!$existingProgram) {
-        if ($workshopId !== null) {
-            $existingStmt = $pdo->prepare("
-                SELECT id FROM evaluation_programs
-                WHERE source_type = 'excel'
-                  AND title = :title
-                  AND workshop_id = :wid
-                LIMIT 1
-            ");
-            $existingStmt->execute([
-                ':title' => trim($meta['title']),
-                ':wid'   => $workshopId,
-            ]);
-        } else {
-            $existingStmt = $pdo->prepare("
-                SELECT id FROM evaluation_programs
-                WHERE source_type = 'excel'
-                  AND title = :title
-                  AND workshop_id IS NULL
-                LIMIT 1
-            ");
-            $existingStmt->execute([':title' => trim($meta['title'])]);
-        }
-        $existingProgram = $existingStmt->fetch(PDO::FETCH_ASSOC);
-    }
-
-    if ($existingProgram) {
-        $oldPid = (int)$existingProgram['id'];
+    if ($existingProgramId !== null) {
+        $oldPid = (int)$existingProgramId;
 
         // FIX #1: Remove stale workshop_participants tied to this program's
         // respondents before re-inserting, to prevent duplicates on re-import.
@@ -302,6 +334,11 @@ try {
                   AND wp.response_id IS NULL
                   AND wp.full_name IN (
                       SELECT respondent_name FROM respondents WHERE program_id = :pid
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM program_imports pi
+                      JOIN respondents r ON r.program_id = pi.program_id
+                      WHERE pi.workshop_id = wp.workshop_id AND r.respondent_name = wp.full_name
                   )
             ")->execute([':wid' => $workshopId, ':pid' => $oldPid]);
         }
@@ -320,9 +357,6 @@ try {
                        JOIN respondents r ON rs.respondent_id = r.id
                        WHERE r.program_id = ?")->execute([$oldPid]);
         $pdo->prepare("DELETE FROM respondents WHERE program_id = ?")->execute([$oldPid]);
-        // BUG 2 FIX: delete the program_imports row pointing to the old record to
-        // prevent orphaned foreign keys when the evaluation_programs row is deleted below
-        $pdo->prepare("DELETE FROM program_imports WHERE program_id = ?")->execute([$oldPid]);
         $pdo->prepare("DELETE FROM evaluation_programs WHERE id = ?")->execute([$oldPid]);
     }
 
@@ -442,36 +476,12 @@ try {
     }
     $programId = (int)$pdo->lastInsertId();
 
-    // ── 2b. Link to program_imports if this is a container-linked import ───────
-    // When the user arrives from programs.html via "+ Add Day Import", the payload
-    // includes workshop_id (already captured above) AND day_label.
-    $dayLabel = trim($body['day_label'] ?? '');
-    if ($workshopId && $dayLabel) {
-        // If this is a replace, inherit the old row's day_number so order is preserved.
-        // Otherwise auto-assign from existing count.
-        $replaceImportId = !empty($body['replace_import_id']) ? intval($body['replace_import_id']) : null;
-        if ($replaceImportId) {
-            $oldStmt = $pdo->prepare("SELECT day_number FROM program_imports WHERE id = ?");
-            $oldStmt->execute([$replaceImportId]);
-            $oldRow = $oldStmt->fetch(PDO::FETCH_ASSOC);
-            $dayNumber = $oldRow ? (int)$oldRow['day_number'] : 1;
-        } else {
-            // BUG 5 FIX: use MAX(day_number)+1 instead of COUNT(*)+1 to avoid
-            // duplicate day_number values when two imports run concurrently
-            $cntStmt = $pdo->prepare("SELECT COALESCE(MAX(day_number), 0) FROM program_imports WHERE workshop_id = ?");
-            $cntStmt->execute([$workshopId]);
-            $dayNumber = (int)$cntStmt->fetchColumn() + 1;
-        }
-
-        // Only insert if not already linked (re-save guard)
-        $dupStmt = $pdo->prepare("SELECT id FROM program_imports WHERE workshop_id = ? AND program_id = ?");
-        $dupStmt->execute([$workshopId, $programId]);
-        if (!$dupStmt->fetch()) {
-            $pdo->prepare("
-                INSERT INTO program_imports (workshop_id, program_id, day_label, day_number)
-                VALUES (?, ?, ?, ?)
-            ")->execute([$workshopId, $programId, $dayLabel, $dayNumber]);
-        }
+    if ($isContainerLinkedImport) {
+        $pdo->prepare("
+            INSERT INTO program_imports (workshop_id, program_id, day_label, day_number)
+            VALUES (?, ?, ?, ?)
+        ")->execute([$workshopId, $programId, $incomingDayLabel, $dayNumber]);
+        $newImportId = (int)$pdo->lastInsertId();
     }
     // NOW includes: sex, participant_type, designation, school_office, email
     $rStmt = $pdo->prepare("
@@ -676,6 +686,8 @@ try {
     echo json_encode([
         'success'    => true,
         'program_id' => $programId,
+        'import_id'  => $newImportId,
+        'next_day_number' => $nextDayNumber,
         'message'    => 'Evaluation saved successfully.',
         'stats'      => [
             'respondents_saved' => $totalResponses,
@@ -692,7 +704,7 @@ try {
     echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
 } catch (Exception $e) {
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
-    http_response_code(400);
+    http_response_code($e->getCode() === 409 ? 409 : 400);
     echo json_encode(['success' => false, 'message' => $e->getMessage()]);
 }
 ?>

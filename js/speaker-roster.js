@@ -211,7 +211,7 @@ async function checkAuthentication() {
             loadProfilePicture();
         }
 
-        loadWorkshopsGrid();
+        loadWorkshopsGrid(true);
         return true;
     } catch (e) {
         console.warn('Session validation network error:', e);
@@ -228,7 +228,7 @@ async function checkAuthentication() {
 
         loadUserInfo(fullName, email);
         loadProfilePicture();
-        loadWorkshopsGrid();
+        loadWorkshopsGrid(true);
         return true;
     }
 }
@@ -264,7 +264,7 @@ async function loadProfilePicture() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // WORKSHOPS GRID (the new landing view)
 // ═══════════════════════════════════════════════════════════════════════════════
-async function loadWorkshopsGrid() {
+async function loadWorkshopsGrid(openFromUrl = false) {
     showView('workshops');
     wgCurrentPage = 1;
     const grid = document.getElementById('workshopsGrid');
@@ -300,6 +300,18 @@ async function loadWorkshopsGrid() {
 
         // Render grid with "All Workshops" as first card
         renderWorkshopsGrid();
+
+        if (openFromUrl) {
+            const params = new URLSearchParams(window.location.search);
+            const programId = Number(params.get('program_id'));
+            const workshopId = Number(params.get('workshop_id'));
+            if (programId) {
+                await selectWorkshop(`rec_${programId}`);
+            } else if (workshopId) {
+                const isContainer = allContainerPrograms.some(program => Number(program.id) === workshopId);
+                await selectWorkshop(isContainer ? `container_${workshopId}` : workshopId);
+            }
+        }
 
         // ── Background: fetch speaker counts for all programs and update cards ──
         fetchAndApplySpeakerCounts();
@@ -598,18 +610,18 @@ async function selectWorkshop(id) {
     if (id === 'all') {
         currentWorkshop = { id: 'all', title: 'All Speakers', division_memo: 'AGGREGATED VIEW', status: 'all' };
     } else if (String(id).startsWith('container_')) {
-        const containerId = parseInt(String(id).replace('container_', ''));
-        const prog = allContainerPrograms.find(p => p.id === containerId);
+        const containerId = Number(String(id).replace('container_', ''));
+        const prog = allContainerPrograms.find(p => Number(p.id) === containerId);
         currentWorkshop = prog
             ? { id: id, title: prog.title, division_memo: prog.division_memo || 'CONTAINER PROGRAM',
                 status: 'completed', isContainer: true, workshopId: containerId }
             : null;
     } else if (String(id).startsWith('rec_')) {
-        const recId = parseInt(String(id).replace('rec_', ''));
-        const rec = allRecords.find(r => r.id === recId);
+        const recId = Number(String(id).replace('rec_', ''));
+        const rec = allRecords.find(r => Number(r.id) === recId);
         currentWorkshop = rec ? { id: id, title: rec.title, division_memo: 'SAVED RECORD', status: 'completed', isRecord: true } : null;
     } else {
-        currentWorkshop = allWorkshops.find(w => w.id === parseInt(id));
+        currentWorkshop = allWorkshops.find(w => Number(w.id) === Number(id));
     }
 
     if (!currentWorkshop) return;

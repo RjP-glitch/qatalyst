@@ -859,6 +859,14 @@ tbody td {
     flex-shrink: 0;
 }
 
+#viewProgramModal .modal-footer {
+    flex-wrap: wrap;
+}
+
+.program-view-shortcut {
+    text-decoration: none;
+}
+
 .btn-cancel {
     padding: 10px 20px;
     background: #f3f4f6;
