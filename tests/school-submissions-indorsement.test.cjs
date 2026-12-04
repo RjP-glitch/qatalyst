@@ -8,11 +8,15 @@ test('School Submissions forwards a permit application once and opens the saved 
     const pending = 'Pending Review';
     const forwarded = 'For Endorsement';
     const returned = 'Returned for Correction';
-    const permitHistory = [{ gpr3_submission: { permit_batch_id: 'permit-batch' } }];
+    const permitMeta = {
+        permit_batch_id: 'permit-batch',
+        checklist: { board_resolution: true, stmt_philosophy: false },
+        not_applicable_records: { tct: 'Transfer Certificate of Title' },
+    };
     const records = [
         { id: 1, type: 'calendar', status: returned },
-        { id: 2, type: 'permit', status: pending, history: permitHistory },
-        { id: 3, type: 'permit', status: pending, history: permitHistory },
+        { id: 2, type: 'permit', status: pending, file_name: 'resolution.pdf', history: [{ gpr3_submission: { ...permitMeta, file_label: 'Board Resolution' } }] },
+        { id: 3, type: 'permit', status: pending, file_name: 'support.pdf', history: [{ gpr3_submission: { ...permitMeta, file_label: 'Supporting Document' } }] },
         { id: 4, type: 'tuition', status: forwarded },
     ];
     const actions = [];
@@ -92,6 +96,11 @@ test('School Submissions forwards a permit application once and opens the saved 
 
     ADS.openDetailModal(2);
     assert.equal(button.hidden, true);
+    assert.match(elements.adsDetailBody.innerHTML, /Board Resolution<\/strong>resolution\.pdf/);
+    assert.match(elements.adsDetailBody.innerHTML, /Supporting Document<\/strong>support\.pdf/);
+    assert.match(elements.adsDetailBody.innerHTML, /<strong>1\/2<\/strong> ready/);
+    assert.match(elements.adsDetailBody.innerHTML, /Stmt Philosophy<\/span>\s*<span[^>]*>Missing/);
+    assert.match(elements.adsDetailBody.innerHTML, /Transfer Certificate of Title<\/span>\s*<span[^>]*>Not applicable/);
     await ADS.advanceDetailStatus();
     assert.deepEqual(actions, [{ action: 'update', id: 2, status: forwarded, expected_status: pending, baseline_verified: false }]);
     assert.equal(button.hidden, false);

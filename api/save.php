@@ -178,11 +178,6 @@ try {
         $hasFeedbackLabelCol = false;
     }
 
-    // feedback_labels is no longer used for insert — labels come directly from
-    // the respondent feedback keys (which are the actual Excel column headers).
-    // Kept only for the settings_snapshot so exports can read the exact header wording.
-    $feedbackLabelsForInsert = []; // unused; retained for snapshot logic below
-
     // ── 1. Summary statistics ─────────────────────────────────────────────────
     // Unique respondent count (deduplicate by real email across days).
     // 'anonymous' and placeholder emails are counted individually — each is a

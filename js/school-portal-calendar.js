@@ -132,19 +132,29 @@ const savedRemarks = {};
 const CHK_HARDCODED_ITEMS = [
     { slug: 'sd_cal_loi', label: 'Letter of Intent',
       remark: '✓ Included (Pages 4 of this document)' },
-    { slug: 'sd_cal_activities', label: 'Calendar of Activities (200–220 school days, per RA 11480)',
+    { slug: 'sd_cal_activities', label: 'Calendar of Activities (200–220 school days, per RA 11480)', attachmentLabel: 'School Calendar',
       remark: '✓ Included (Monthly Calendar pages of this document)' },
 ];
 let CALENDAR_CHECKLIST_ITEMS = [];
 let _checklistItemsLoaded = false;
-const chkUploads = {};
+const chkUploads = Object.create(null);
 let _uploadsLoadedForDocId = null;
+let supportingUploadsRevision = 0;
 
 /* Hardcoded items + admin-configured items, de-duplicated by slug so a
    leftover Settings row for the same slug never shows twice. */
 function getChecklistDisplayItems() {
     const hardcodedSlugs = new Set(CHK_HARDCODED_ITEMS.map(i => i.slug));
     return [...CHK_HARDCODED_ITEMS, ...CALENDAR_CHECKLIST_ITEMS.filter(i => !hardcodedSlugs.has(i.slug))];
+}
+
+function getTransmittalAttachments() {
+    // The submitted viewer retains the list that was saved with the document.
+    const filedList = document.getElementById('f_attached');
+    if (filedList?.value.trim()) return filedList.value.split('\n').map(item => item.trim()).filter(Boolean);
+    return getChecklistDisplayItems()
+        .filter(item => item.remark || chkUploads[item.slug])
+        .map(item => item.attachmentLabel || item.label);
 }
 
 /* Hardcoded items carry their own fixed `remark`; everything else's
@@ -199,12 +209,8 @@ function classBoundarySymbolsHtml(isStart, isEnd, size = 12) {
 let cpSelected = 'holiday';
 const CP_NOTE_ONLY_KEY = '__note_only__';
 
-/* ── Academic month list — derived dynamically from the school year form
-   fields (f_sy1, f_sy2) so it never needs manual editing between school
-   years. Falls back to the current hard-coded range only on first render
-   before the form fields are available. Call refreshAcadMonths() whenever
-   f_sy1 or f_sy2 change. See Issue 1 in code review.                       */
-let ACAD_MONTHS = _buildAcadMonths(2026, 2027); // initial fallback
+const initialCalendarSchoolYear = currentSchoolYearStart();
+let ACAD_MONTHS = _buildAcadMonths(initialCalendarSchoolYear, initialCalendarSchoolYear + 1);
 
 function _buildAcadMonths(sy1, sy2) {
     // School year runs June of sy1 through April of sy2 (11 months)
@@ -271,6 +277,13 @@ function refreshAcadMonths() {
     const sy2 = parseInt(v('f_sy2'), 10);
     if (!sy1 || !sy2 || sy2 !== sy1 + 1) return; // guard: require consecutive years
     ACAD_MONTHS = _buildAcadMonths(sy1, sy2);
+    for (const id of ['f_opening', 'f_closing', 'cpBoundStart', 'cpBoundEnd']) {
+        const field = document.getElementById(id);
+        if (field) {
+            field.min = `${sy1}-06-01`;
+            field.max = `${sy2}-04-30`;
+        }
+    }
     // Rebuild TERM_MAP to match the new year range AND the currently
     // selected department/level (Quarters for basic ed, Semesters for
     // SHS/College) — clean reassignment (safe now that TERM_MAP is
@@ -295,16 +308,29 @@ function refreshAcadMonths() {
 }
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const DAY_SHORT = ['Su','Mo','Tu','We','Th','Fr','Sa'];
-/* Initial fallback (4-quarter default for Elementary School) — actually
-   rebuilt by refreshAcadMonths() as soon as f_sy1/f_sy2/f_dept are read,
-   based on the level-aware PERIOD_LEVEL_MAP above. */
-let TERM_MAP = {
-    '2026-5':'QUARTER 1','2026-6':'QUARTER 1','2026-7':'QUARTER 1',
-    '2026-8':'QUARTER 2','2026-9':'QUARTER 2','2026-10':'QUARTER 2',
-    '2026-11':'QUARTER 3','2027-0':'QUARTER 3','2027-1':'QUARTER 3',
-    '2027-2':'QUARTER 4','2027-3':'QUARTER 4'
-};
-let cpYear = 2026, cpMonth = 5;
+let TERM_MAP = {};
+let cpYear = ACAD_MONTHS[0].y, cpMonth = ACAD_MONTHS[0].m;
+
+function setCalendarSchoolYear(startYear = currentSchoolYearStart()) {
+    const start = document.getElementById('f_sy1');
+    const end = document.getElementById('f_sy2');
+    if (!start || !end) return;
+    if (start.tagName === 'SELECT') {
+        const currentYear = currentSchoolYearStart();
+        const years = [currentYear - 1, currentYear, currentYear + 1, currentYear + 2, currentYear + 3];
+        if (!years.includes(startYear)) years.push(startYear);
+        years.sort((a, b) => a - b);
+        start.replaceChildren(...years.map(year => new Option(String(year), String(year))));
+    }
+    start.value = String(startYear);
+    end.value = String(startYear + 1);
+}
+
+function changeCalendarSchoolYear() {
+    document.getElementById('f_sy2').value = String(Number(v('f_sy1')) + 1);
+    liveUpdate();
+}
+
 let cpEditingLegendKey = null;
 let cpCategoryListVisible = localStorage.getItem('edu_cp_categories_visible') !== '0';
 let builderInitialized = false;
@@ -351,8 +377,13 @@ function parseDateOnly(value) {
     return Number.isNaN(d.getTime()) ? null : d;
 }
 function getPickerDateBounds() {
-    const start = parseDateOnly(v('f_opening'));
-    const end   = parseDateOnly(v('f_closing'));
+    const opening = v('f_opening');
+    const closing = v('f_closing');
+    if (opening < `${v('f_sy1')}-06-01` || closing > `${v('f_sy2')}-04-30`) {
+        return { start: null, end: null };
+    }
+    const start = parseDateOnly(opening);
+    const end = parseDateOnly(closing);
     if (!start || !end || end < start) return { start: null, end: null };
     return { start, end };
 }
@@ -406,9 +437,13 @@ function cpUpdateBoundsFromPicker() {
     buildCpGrid();
 }
 function schoolDaysInMonth(y, m) {
-    const hasSavedMarks = Object.keys(savedMarks).length > 0;
-    if (!hasSavedMarks) return 0;
     const bounds = getPickerDateBounds();
+    if (!bounds.start || !bounds.end) return 0;
+    const hasAppliedMark = Object.entries(savedMarks).some(([key, mark]) => {
+        const [year, month, day] = key.split('-').map(Number);
+        return mark && isDateWithinPickerRange(year, month, day, bounds);
+    });
+    if (!hasAppliedMark) return 0;
     const total  = daysInMonth(y, m);
     let count = 0;
     for (let d = 1; d <= total; d++) {
@@ -442,14 +477,13 @@ function syncDocFlowNavLocks() {
         }
 
         const idx = getDocFlowIndex(pageId);
-        const isCoverPage = pageId === 'pg-cover' || pageId.endsWith('-cover');
         if (idx < 0) {
             btn.classList.add('dsn-locked'); btn.disabled = true;
             btn.setAttribute('aria-disabled', 'true');
             btn.title = 'Please follow the page flow.';
             return;
         }
-        const locked = idx > docFlowUnlockedIndex && !isCoverPage;
+        const locked = idx > docFlowUnlockedIndex;
         btn.classList.toggle('dsn-locked', locked);
         btn.disabled = locked;
         btn.setAttribute('aria-disabled', locked ? 'true' : 'false');
@@ -459,26 +493,10 @@ function syncDocFlowNavLocks() {
 function resetDocFlowNavigation() {
     docFlowUnlockedIndex = 0; docFlowCurrentIndex = 0; syncDocFlowNavLocks();
 }
-function getTrackedActivePage() {
-    if (typeof currentActivePage === 'string' && currentActivePage) return currentActivePage;
-    const activePage = document.querySelector('.doc-page.active');
-    if (activePage?.id) return activePage.id;
-    return DOC_FLOW_PAGES[0];
-}
-function setTrackedActivePage(pageId) {
-    if (!pageId) return;
-    try { currentActivePage = pageId; } catch (_) { window.currentActivePage = pageId; }
-}
-function restoreDocFlowFromActiveTab(pageId) {
-    const targetPage = pageId || getTrackedActivePage();
-    const idx = getDocFlowIndex(targetPage);
-    if (idx < 0) { resetDocFlowNavigation(); return; }
-    docFlowUnlockedIndex = idx; docFlowCurrentIndex = idx;
-    _switchPageBase(targetPage);
-    syncDocFlowNavLocks();
-}
-function unlockNextDocFlowPage() {
-    if (docFlowUnlockedIndex < DOC_FLOW_PAGES.length - 1) docFlowUnlockedIndex += 1;
+function restoreDocFlowFromActiveTab(pageId, unlockedPageId) {
+    const index = Math.max(0, getDocFlowIndex(pageId));
+    docFlowUnlockedIndex = Math.max(index, getDocFlowIndex(unlockedPageId));
+    _switchPageBase(DOC_FLOW_PAGES[index]);
     syncDocFlowNavLocks();
 }
 
@@ -488,9 +506,8 @@ function unlockNextDocFlowPage() {
 /* Internal base — does the actual DOM work, no guard checks */
 function _switchPageBase(id) {
     currentActivePage = id;
-    if (id === 'pg-cover') currentBuilderStep = 1;
-    else if (['pg-transmittal', 'pg-loi-cover', 'pg-loi', 'pg-cal-cover'].includes(id)) currentBuilderStep = 2;
-    else if (['pg-summary', 'pg-summary-term', 'pg-checklist', 'pg-monthly'].includes(id)) currentBuilderStep = 4;
+    const index = getDocFlowIndex(id);
+    if (index >= 0) docFlowCurrentIndex = index;
     if (id !== 'all') {
         document.querySelectorAll('.doc-page').forEach(p => p.classList.remove('active'));
         const target = document.getElementById(id);
@@ -527,13 +544,12 @@ function _switchPageBase(id) {
 /* Public switchPage — enforces doc-flow lock, updates sidebar nav, auto-opens picker on Summary */
 function switchPage(id) {
     const idx = getDocFlowIndex(id);
-    if (idx >= 0 && idx > docFlowUnlockedIndex && !String(id).endsWith('-cover')) {
-        showToast('Please save this page first before opening the next one.', 'fa-lock');
+    if (idx > docFlowUnlockedIndex) {
+        showToast('Use Save &amp; Continue to unlock the next page.', 'fa-lock');
         syncDocFlowNavLocks();
         return;
     }
     _switchPageBase(id);
-    if (idx >= 0) docFlowCurrentIndex = idx;
     renderBuilderStepper();
     syncDocFlowNavLocks();
     if (id === 'pg-summary' && typeof openCalPicker === 'function') {
@@ -636,6 +652,8 @@ function liveUpdate() {
     }
     const sy1 = v('f_sy1') || '20__', sy2 = v('f_sy2') || '20__';
     const syStr = sy1 + '–' + sy2;
+    const checklistTitle = document.getElementById('f_chk_proposed');
+    if (checklistTitle) checklistTitle.value = `School Calendar for ${sy1}-${sy2}`;
     const meta = `School ID: ${sid}   ${gov}`;
     const cpSyLabel = document.getElementById('cp_sy_label');
     if (cpSyLabel) cpSyLabel.textContent = syStr;
@@ -661,14 +679,11 @@ function liveUpdate() {
     setText('pv_sds_name2', sdsName); setText('pv_sds_pos2', sdsPos); setText('pv_sds_office2', sdsOfc); setText('pv_sds_city2', sdsCity);
     setText('pv_sy_ltr', syStr);
     setText('pv_sy_ltr2', syStr);
-    const attachedEl = document.getElementById('f_attached');
-    if (attachedEl) {
-        const updated = attachedEl.value.replace(/S\.Y\.\s*\d{4}-\d{4}/g, 'S.Y. ' + sy1 + '-' + sy2);
-        if (updated !== attachedEl.value) attachedEl.value = updated;
+    const attachmentItems = getTransmittalAttachments().map(label => `<li>${escHtml(label)}</li>`).join('');
+    for (const id of ['calTransmittalAttachments', 'pv_attached_list']) {
+        const list = document.getElementById(id);
+        if (list) list.innerHTML = attachmentItems;
     }
-    const attached = v('f_attached').split('\n').filter(s => s.trim());
-    const listEl = document.getElementById('pv_attached_list');
-    if (listEl) listEl.innerHTML = attached.map(a => `<li>${a}</li>`).join('');
     setText('pv_chk_school', v('f_chk_school')); setText('pv_chk_address', v('f_chk_address'));
     setText('pv_chk_school_id', v('f_chk_school_id')); setText('pv_chk_proposed', v('f_chk_proposed'));
     setText('pv_chk_checked_by', v('f_chk_checked_by'));
@@ -778,26 +793,24 @@ function renderBuilderStepper() {
         const nav = document.getElementById('docSideNav');
         if (nav) nav.insertBefore(el, nav.firstChild);
     }
+    const page = DOC_FLOW_PAGES[docFlowCurrentIndex];
+    const pageStep = page === 'pg-cover' ? 1 : page === 'pg-cal-cover' ? 3
+        : getDocFlowIndex(page) < getDocFlowIndex('pg-cal-cover') ? 2 : 4;
+    currentBuilderStep = document.getElementById('cpOverlay')?.classList.contains('open') ? 3 : pageStep;
     el.innerHTML = `<div class="cal-step-progress-inner">${BUILDER_STEPS.map(step => {
         const done = currentBuilderStep > step.id;
         const active = currentBuilderStep === step.id;
         const cls = done ? 'done' : active ? 'active' : '';
-        return `<div class="cal-progress-item ${cls}" onclick="goToBuilderStep(${step.id})" title="${step.desc}">
+        return `<button type="button" class="cal-progress-item ${cls}" onclick="goToBuilderStep(${step.id})" title="${step.desc}"${active ? ' aria-current="step"' : ''}>
             <div class="cal-progress-dot">${step.id}</div>
             <div class="cal-progress-label">${step.label}</div>
-        </div>${step.id < BUILDER_STEPS.length ? `<div class="cal-progress-connector ${done ? 'done' : ''}"></div>` : ''}`;
+        </button>`;
     }).join('')}</div>`;
 }
 function goToBuilderStep(stepId) {
-    currentBuilderStep = stepId;
     const step = BUILDER_STEPS.find(s => s.id === stepId);
     if (step && step.page) switchPage(step.page);
     else if (stepId === 3) openCalPicker();
-    renderBuilderStepper();
-}
-function advanceBuilderStep() {
-    currentBuilderStep = 4;
-    renderBuilderStepper();
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1090,6 +1103,7 @@ function openCalPicker() {
         return;
     }
     document.getElementById('cpOverlay').classList.add('open');
+    renderBuilderStepper();
     closeCpAddCategoryModal();
     syncPickerBoundInputs();
     syncPickerMonthToBounds();
@@ -1102,6 +1116,7 @@ function openCalPicker() {
 }
 function closeCalPicker() {
     document.getElementById('cpOverlay').classList.remove('open');
+    renderBuilderStepper();
     closeCpAddCategoryModal();
     document.getElementById('cpEligibilityBanner')?.remove();
 }
@@ -1351,8 +1366,11 @@ function updateCpYearSchoolDaysPanel() {
 function cpToggleDay(d, event) {
     if (event) event.stopPropagation();
     const bounds = getPickerDateBounds();
-    if (!isMonthWithinPickerRange(cpYear, cpMonth, bounds)) {
-        showToast('That month is outside the opening/closing range.', 'fa-calendar-xmark'); return;
+    if (!bounds.start || !bounds.end) {
+        showToast('Set the start and end of classes before marking dates.', 'fa-calendar-xmark'); return;
+    }
+    if (!isDateWithinPickerRange(cpYear, cpMonth, d, bounds)) {
+        showToast('That date is outside the start and end of classes.', 'fa-calendar-xmark'); return;
     }
     openRemarkPopup(d, event);
 }
@@ -1542,6 +1560,15 @@ async function cpSaveAndApply() {
         showToast('This calendar is locked. Request edit approval first.', 'fa-lock');
         return;
     }
+    const copyTargets = getCalendarCopyTargetLevels();
+    const replacedLevels = copyTargets.filter(level => {
+        const profile = calendarPackageCalendars[level];
+        return Object.keys(profile?.marks || {}).length || Object.keys(profile?.savedMarks || {}).length
+            || Object.keys(profile?.remarks || {}).length || Object.keys(profile?.savedRemarks || {}).length
+            || profile?.form?.f_opening || profile?.form?.f_closing;
+    });
+    if (replacedLevels.length && !confirm(`Replace the existing dates and notes for ${replacedLevels.join(', ')}?`)) return;
+    const previousProfiles = { ...calendarPackageCalendars };
     Object.keys(savedMarks).forEach(k => delete savedMarks[k]);
     Object.entries(marks).forEach(([k, v]) => { savedMarks[k] = v; });
     Object.keys(savedRemarks).forEach(k => delete savedRemarks[k]);
@@ -1551,20 +1578,15 @@ async function cpSaveAndApply() {
         const activeLevel = calendarPackageActiveLevel || v('f_dept');
         const activeProfile = buildSingleCalendarPayload();
         calendarPackageCalendars[activeLevel] = cloneCalendarProfile(activeProfile);
-        if (calendarProfileHasSchedule(activeProfile)) {
-            getCalendarCopyTargetLevels().forEach(level => {
-                const target = calendarPackageCalendars[level];
-                calendarPackageCalendars[level] = copyCalendarSchedule(activeProfile, target || null, level, false);
-                copiedLevels.push(level);
-            });
-        }
+        copyTargets.forEach(level => {
+            calendarPackageCalendars[level] = copyCalendarSchedule(activeProfile, calendarPackageCalendars[level], level);
+            copiedLevels.push(level);
+        });
     }
     closeRemarkPopup();
-    document.getElementById('cpOverlay').classList.remove('open');
+    closeCalPicker();
     liveUpdate();
-    renderBuilderStepper();
     renderMonthHealthPanel();
-    advanceBuilderStep();
     try {
         const res = await fetch(CALENDAR_API, {
             method: 'POST', credentials: 'include',
@@ -1573,14 +1595,19 @@ async function cpSaveAndApply() {
         });
         const payload = await res.json();
         if (!payload.success) throw new Error(payload.message || 'Failed to save calendar document.');
+        const hadNoDocId = !currentCalendarDocumentId;
         currentCalendarDocumentId = payload.data?.document_id || currentCalendarDocumentId;
+        if (hadNoDocId && currentCalendarDocumentId) renderChecklistFormFields();
+        calendarPackageApplyTargets = null;
+        syncCalendarCopyTargetControl();
         await loadSavedCalendarDocs();
         showToast(copiedLevels.length
             ? `Calendar saved and copied to ${escHtml(copiedLevels.join(', '))}.`
-            : calendarPackageMode && Array.isArray(calendarPackageApplyTargets) && calendarPackageApplyTargets.length === 0
+            : calendarPackageMode
                 ? `Calendar saved for ${escHtml(calendarPackageActiveLevel || v('f_dept'))}; other levels were unchanged.`
             : 'Calendar saved & applied to preview!', 'fa-floppy-disk');
     } catch (err) {
+        if (copiedLevels.length) calendarPackageCalendars = previousProfiles;
         showToast(err.message || 'Could not save calendar document.', 'fa-triangle-exclamation');
     }
 }
@@ -1611,11 +1638,6 @@ function cpRevertLegends() {
 // not a document-flow page, so saving from it should not trigger the eligibility guard.
 const _GATED_PAGES = new Set(['pg-summary', 'pg-checklist', 'pg-monthly']);
 
-function _getActiveDomPage() {
-    const el = document.querySelector('.doc-page.active');
-    if (el?.id) return el.id;
-    return DOC_FLOW_PAGES[docFlowCurrentIndex] || '';
-}
 function _getTotalSchoolDays() {
     return computeGrandTotal();
 }
@@ -1640,7 +1662,7 @@ function showCalPickerEligibilityBanner(total) {
     if (cpBody) cpBody.insertAdjacentElement('beforebegin', banner);
 }
 function _isEligibilityBlocking() {
-    const page = _getActiveDomPage();
+    const page = currentActivePage;
     if (!_GATED_PAGES.has(page)) return false;
     const total = _getTotalSchoolDays();
     return total < 200 || total > 220;
@@ -1650,29 +1672,6 @@ function _isEligibilityBlocking() {
    SAVE & CONTINUE (unified — guard + progress UI)
 ══════════════════════════════════════════════════════════════════════════ */
 /* ── Save button state helpers (from savepatch) ── */
-function _getOrCreateSaveToast() {
-    let el = document.getElementById('dsnSaveToast');
-    if (!el) {
-        el = document.createElement('div');
-        el.id = 'dsnSaveToast';
-        el.className = 'dsn-save-toast';
-        const saveBtn = document.querySelector('.dsn-save-continue-btn');
-        if (saveBtn && saveBtn.parentNode) saveBtn.parentNode.insertBefore(el, saveBtn);
-        else document.body.appendChild(el);
-    }
-    return el;
-}
-let _saveToastTimer = null;
-function _showSaveToast(type, msg) {
-    clearTimeout(_saveToastTimer);
-    const el = _getOrCreateSaveToast();
-    el.className = 'dsn-save-toast toast-' + type + ' visible';
-    const icon = type === 'saving' ? 'fa-spinner fa-spin' : type === 'done' ? 'fa-circle-check' : 'fa-circle-xmark';
-    el.innerHTML = `<i class="fa-solid ${icon}"></i> ${msg}`;
-    if (type !== 'saving') {
-        _saveToastTimer = setTimeout(() => { el.classList.remove('visible'); }, type === 'done' ? 3000 : 4500);
-    }
-}
 function _setSaveBtnState(state) {
     const btn = document.querySelector('.dsn-save-continue-btn');
     if (!btn) return;
@@ -1728,6 +1727,7 @@ async function saveAndContinueDocFlow() {
     /* Guard 2: school days eligibility — read page from DOM to avoid mutation timing issues */
     if (_isEligibilityBlocking()) {
         const total = _getTotalSchoolDays();
+        if (!await calSaveCalendar()) return;
         if (typeof openCalPicker === 'function') openCalPicker();
         setTimeout(() => showCalPickerEligibilityBanner(total), 180);
         const msg = total === 0
@@ -1739,37 +1739,22 @@ async function saveAndContinueDocFlow() {
         return; // hard stop
     }
 
-    const pageLabels = {
-        'pg-cover':'Cover Page','pg-transmittal':'Transmittal Letter','pg-loi-cover':'LOI Cover',
-        'pg-loi':'Letter of Intent','pg-cal-cover':'Calendar Cover',
-        'pg-summary':'Summary','pg-checklist':'Checklist','pg-monthly':'Monthly Detail',
-    };
-    const beforePage = _getActiveDomPage();
     _setSaveBtnState('saving');
-    _showSaveToast('saving', 'Saving your progress...');
 
     /* Advance to next page in the flow */
-    let nextPage = null;
-    if (docFlowCurrentIndex < DOC_FLOW_PAGES.length - 1) nextPage = DOC_FLOW_PAGES[docFlowCurrentIndex + 1];
-    if (nextPage) setTrackedActivePage(nextPage);
+    const nextPage = DOC_FLOW_PAGES[docFlowCurrentIndex + 1];
 
-    const saved = await calSaveCalendar();
+    const saved = await calSaveCalendar(nextPage);
     if (!saved) {
-        setTrackedActivePage(DOC_FLOW_PAGES[docFlowCurrentIndex]);
         _setSaveBtnState('error');
-        _showSaveToast('error', 'Save failed. Please check your connection and try again.');
         return;
     }
 
-    if (nextPage) { unlockNextDocFlowPage(); _switchPageBase(nextPage); syncDocFlowNavLocks(); }
-    const afterPage = _getActiveDomPage();
-    const movedForward = beforePage && afterPage && beforePage !== afterPage;
-    _setSaveBtnState('done');
-    if (movedForward) {
-        _showSaveToast('done', `<strong>${pageLabels[beforePage] || 'Current page'}</strong> saved ✓ — moved to <strong>${pageLabels[afterPage] || 'next page'}</strong>`);
-    } else {
-        _showSaveToast('done', `<strong>${pageLabels[beforePage] || 'Current page'}</strong> saved successfully ✓`);
+    if (nextPage) {
+        docFlowUnlockedIndex = Math.max(docFlowUnlockedIndex, getDocFlowIndex(nextPage));
+        switchPage(nextPage);
     }
+    _setSaveBtnState('done');
     syncDocFlowNavLocks();
 }
 
@@ -1792,9 +1777,22 @@ async function saveAndContinueDocFlow() {
    update the constants here AND in computeGrandTotal() / the health panel.
 ══════════════════════════════════════════════════════════════════════════ */
 function showFinalSubmitDialog() {
+    const payload = buildCalendarSavePayload();
+    const calendars = calendarPackageMode ? Object.entries(payload.calendars) : [[v('f_dept'), payload]];
+    const missingDates = calendars.find(([, calendar]) => {
+        const { f_sy1, f_sy2, f_opening, f_closing } = calendar.form;
+        return !/^\d{4}$/.test(f_sy1) || !/^\d{4}$/.test(f_sy2) || Number(f_sy2) !== Number(f_sy1) + 1
+            || !f_opening || !f_closing || f_opening > f_closing
+            || f_opening < `${f_sy1}-06-01` || f_closing > `${f_sy2}-04-30`;
+    });
+    if (missingDates) {
+        if (calendarPackageMode) handleCalendarLevelChange(missingDates[0]);
+        showToast(`Set the start and end of classes for ${escHtml(missingDates[0] || 'this calendar')} within the selected school year (June through April).`, 'fa-triangle-exclamation');
+        openCalPicker();
+        return;
+    }
     const grand = computeGrandTotal();
     if (calendarPackageMode) {
-        const payload = buildCalendarSavePayload();
         const invalid = calendarPackageLevels.find(level => {
             const days = Number(payload.calendars?.[level]?.totalDays || 0);
             return days < 200 || days > 220;
@@ -1875,9 +1873,9 @@ async function confirmFinalSubmit() {
     const btn = document.querySelector('.csm-btn-primary');
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Preparing submitted PDF…'; }
     try {
-        const payload = buildCalendarSavePayload();
         const pdfExport = await exportCalendarPDF({ returnBlob: true });
         if (!pdfExport?.blob || !pdfExport.filename) throw new Error('Could not prepare the submitted calendar PDF.');
+        const payload = buildCalendarSavePayload();
 
         // Save the current payload as a draft first so the generated PDF can
         // be attached to its document before it becomes a final submission.
@@ -1912,7 +1910,6 @@ async function confirmFinalSubmit() {
         hideReturnedBanner();
         document.getElementById('calEditApprovedBanner')?.remove();
         showToast('Calendar submitted for final approval!', 'fa-circle-check');
-        currentBuilderStep = 4; renderBuilderStepper();
         lockBuilderForSubmitted();
         await loadSavedCalendarDocs();
 
@@ -1939,7 +1936,7 @@ async function confirmFinalSubmit() {
             }, 1200);
         }
     } catch (err) {
-        showToast('Submission failed: ' + (err.message || 'Unknown error'), 'fa-circle-xmark');
+        showToast('Submission failed: ' + escHtml(err.message || 'Unknown error'), 'fa-circle-xmark');
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Submit for Final Approval'; }
     }
 }
@@ -2194,6 +2191,18 @@ function setCalendarPdfLoading(visible, message = 'Preparing your PDF…') {
 
 async function exportCalendarPDF(options = {}) {
     const returnBlob = options.returnBlob === true;
+    if (document.getElementById('calTransmittalAttachments')) {
+        const [checklistLoaded, uploadsLoaded] = await Promise.all([
+            loadCalendarChecklistItems(), loadSupportingUploads(),
+        ]);
+        if (!checklistLoaded || !uploadsLoaded) {
+            const message = 'Could not load the checklist or attachments. Please try exporting again.';
+            if (returnBlob) throw new Error(message);
+            showToast(message, 'fa-triangle-exclamation');
+            return;
+        }
+        liveUpdate();
+    }
     if (calendarPackageMode) return exportCalendarPackagePDF(options);
     if (typeof closeTopBarMenu === 'function') closeTopBarMenu();
     if (typeof ensureExportSourceBadges === 'function') ensureExportSourceBadges();
@@ -2373,1213 +2382,6 @@ async function exportCalendarPackagePDF(options = {}) {
     }
 }
 
-/* ─── Legacy Word export (not exposed in the calendar UI) ───
-   Builds a structured .docx that mirrors every section of the calendar:
-   Cover → Transmittal → LOI Cover → LOI → Calendar Cover →
-   Calendar Summary → Checklist → Monthly Grid pages.
-   Uses the live DOM text (already hydrated by hydrateCalendarFromPayload).  */
-async function exportCalendarWord() {
-    /* Require the docx UMD bundle (loaded via <script> in submitted view) */
-    if (typeof docx === 'undefined') {
-        alert('Word export library not loaded. Please refresh and try again.');
-        return;
-    }
-
-    const {
-        Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
-        ImageRun, AlignmentType, BorderStyle, WidthType, ShadingType,
-        PageBreak, LevelFormat, VerticalAlign, Header,
-    } = docx;
-
-    /* ══════════════════════════════════════════════════════════════════
-       HELPERS
-    ══════════════════════════════════════════════════════════════════ */
-    const gt  = id => ((document.getElementById(id) || {}).textContent || '').trim();
-
-    /* Like gt(), but for elements whose value was set via innerHTML with a
-       <br> separating two phrases (e.g. "Elementary<br>School Calendar").
-       Plain .textContent collapses <br> to nothing, jamming the words
-       together ("ElementarySchool Calendar") — this keeps them apart. */
-    const gtBR = id => {
-        const el = document.getElementById(id);
-        if (!el) return '';
-        return (el.innerHTML || '')
-            .replace(/<br\s*\/?>/gi, ' ')
-            .replace(/<[^>]+>/g, '')
-            .replace(/&nbsp;/gi, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-    };
-
-    /* Convert a dataURL (base64 PNG/JPEG) → Uint8Array */
-    function dataUrlToUint8Array(dataUrl) {
-        const b64 = dataUrl.split(',')[1];
-        if (!b64) return null;
-        const bin = atob(b64);
-        const arr = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-        return arr;
-    }
-
-    /* Detect image type from dataURL */
-    function imgType(dataUrl) {
-        if (dataUrl.startsWith('data:image/png'))  return 'png';
-        if (dataUrl.startsWith('data:image/gif'))  return 'gif';
-        if (dataUrl.startsWith('data:image/bmp'))  return 'bmp';
-        return 'jpg';
-    }
-
-    /* Re-usable border set */
-    const CELL_BORDER = { style: BorderStyle.SINGLE, size: 4, color: '374151' };
-    const ALL_BORDERS = { top: CELL_BORDER, bottom: CELL_BORDER, left: CELL_BORDER, right: CELL_BORDER };
-    const NO_BORDERS  = {
-        top:    { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        left:   { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        right:  { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-    };
-
-    /* FONTS */
-    const SANS  = 'Plus Jakarta Sans';
-    const SERIF = 'EB Garamond';
-
-    /* COLOURS (hex, no #) */
-    const NAVY  = '0A1F3D';
-    const BLUE  = '1A3A6B';
-    const MID   = '2456A4';
-    const RED   = 'DC2626';
-    const GRAY  = '374151';
-    const LGRAY = '64748B';
-    const WHITE = 'FFFFFF';
-
-    /* Page metrics (US Letter, 0.7" margins, DXA) */
-    const PAGE_W    = 12240;
-    const PAGE_H    = 15840;
-    const MARGIN    = 1008;   // 0.7"
-    const CONTENT_W = PAGE_W - MARGIN * 2;   // 10224
-
-    /* ── Paragraph helpers ── */
-    function blankLine(pts = 6) {
-        return new Paragraph({ spacing: { before: 0, after: 0, line: pts * 20 }, children: [] });
-    }
-
-    function rule(color = MID, pts = 6) {
-        return new Paragraph({
-            border: { bottom: { style: BorderStyle.SINGLE, size: pts, color, space: 1 } },
-            spacing: { before: 0, after: 80 },
-            children: [],
-        });
-    }
-
-    function para(runs, opts = {}) {
-        return new Paragraph({
-            alignment : opts.align  || AlignmentType.LEFT,
-            spacing   : { before: opts.before ?? 0, after: opts.after ?? 80,
-                          line: opts.line, lineRule: opts.line ? 'auto' : undefined },
-            indent    : opts.indent ? { left: opts.indent } : undefined,
-            children  : Array.isArray(runs) ? runs : [runs],
-        });
-    }
-
-    function run(text, opts = {}) {
-        return new TextRun({
-            text     : String(text ?? ''),
-            font     : opts.font  || SERIF,
-            size     : opts.size  || 22,
-            bold     : !!opts.bold,
-            italics  : !!opts.italic,
-            color    : opts.color || GRAY,
-            underline: opts.underline ? { type: 'single' } : undefined,
-        });
-    }
-
-    /* Simple single-run paragraph shortcut */
-    function p(text, opts = {}) {
-        return para(run(text, opts), opts);
-    }
-
-    function pageBreak() {
-        return new Paragraph({ children: [new PageBreak()] });
-    }
-
-    /* Signatory block */
-    function sigBlock(name, title, extra) {
-        const rows = [blankLine(14)];
-        if (name)  rows.push(p(name,  { bold: true, underline: true }));
-        if (title) rows.push(p(title));
-        if (extra) rows.push(p(extra));
-        return rows;
-    }
-
-    /* ══════════════════════════════════════════════════════════════════
-       LOGO — fetch from live <img> element (already base64)
-    ══════════════════════════════════════════════════════════════════ */
-    let logoImageRun = null;
-    const logoImg = document.querySelector('#lhLogo1, #lhLogo2, #lhLogo3, #lhLogo4, #lhLogo5, #lhLogo6, #lhLogo8');
-    const logoSrc = (logoImg && logoImg.src && !logoImg.src.endsWith('/') && logoImg.style.display !== 'none')
-                    ? logoImg.src : (logoDataUrl || '');
-    if (logoSrc && logoSrc.startsWith('data:')) {
-        const imgData = dataUrlToUint8Array(logoSrc);
-        if (imgData) {
-            logoImageRun = new ImageRun({
-                data: imgData,
-                type: imgType(logoSrc),
-                transformation: { width: 56, height: 56 },
-            });
-        }
-    }
-
-    /* ══════════════════════════════════════════════════════════════════
-       LETTERHEAD — logo left, school info centred, blue underline
-    ══════════════════════════════════════════════════════════════════ */
-    function letterhead(pageNum) {
-        const sfx    = pageNum > 1 ? String(pageNum) : '';
-        const school = gt(`pv_school${sfx}`);
-        const dept   = gt(`pv_dept${sfx}`);
-        const meta   = gt(`pv_meta${sfx}`);
-
-        /* Two-column table: logo | text */
-        const logoCell = new TableCell({
-            borders: NO_BORDERS,
-            width: { size: 900, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.CENTER,
-            margins: { top: 0, bottom: 0, left: 0, right: 160 },
-            children: logoImageRun
-                ? [new Paragraph({ children: [logoImageRun] })]
-                : [new Paragraph({ children: [] })],
-        });
-
-        const textCell = new TableCell({
-            borders: NO_BORDERS,
-            width: { size: CONTENT_W - 900, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.CENTER,
-            margins: { top: 0, bottom: 0, left: 0, right: 0 },
-            children: [
-                para(run(school, { font: SANS, size: 26, bold: true, color: NAVY }),
-                     { align: AlignmentType.CENTER, after: 20 }),
-                para(run(dept,   { font: SANS, size: 20, color: BLUE }),
-                     { align: AlignmentType.CENTER, after: 20 }),
-                para(run(meta,   { font: SANS, size: 18, color: LGRAY }),
-                     { align: AlignmentType.CENTER, after: 0 }),
-            ],
-        });
-
-        const lhTable = new Table({
-            width: { size: CONTENT_W, type: WidthType.DXA },
-            columnWidths: [900, CONTENT_W - 900],
-            rows: [new TableRow({ children: [logoCell, textCell] })],
-            borders: {
-                top:          { style: BorderStyle.NONE },
-                bottom:       { style: BorderStyle.NONE },
-                left:         { style: BorderStyle.NONE },
-                right:        { style: BorderStyle.NONE },
-                insideH:      { style: BorderStyle.NONE },
-                insideV:      { style: BorderStyle.NONE },
-            },
-        });
-
-        return [lhTable, rule(MID, 8)];
-    }
-
-    /* ══════════════════════════════════════════════════════════════════
-       DOCUMENT HEADER — same letterhead table used on every page
-       Placed in the Word header so it repeats automatically.
-       The page top margin is enlarged (MARGIN + 1440) to give it room.
-    ══════════════════════════════════════════════════════════════════ */
-    function letterheadHeader() {
-        const school = gt('pv_school') || gt('pv_school2') || '';
-        const dept   = gt('pv_dept')   || gt('pv_dept2')   || '';
-        const meta   = gt('pv_meta')   || gt('pv_meta2')   || '';
-
-        const logoCell = new TableCell({
-            borders: NO_BORDERS,
-            width: { size: 900, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.CENTER,
-            margins: { top: 0, bottom: 0, left: 0, right: 160 },
-            children: logoImageRun
-                ? [new Paragraph({ children: [logoImageRun] })]
-                : [new Paragraph({ children: [] })],
-        });
-
-        const textCell = new TableCell({
-            borders: NO_BORDERS,
-            width: { size: CONTENT_W - 900, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.CENTER,
-            children: [
-                para(run(school, { font: SANS, size: 26, bold: true, color: NAVY }),
-                     { align: AlignmentType.CENTER, after: 12 }),
-                para(run(dept,   { font: SANS, size: 20, color: BLUE }),
-                     { align: AlignmentType.CENTER, after: 12 }),
-                para(run(meta,   { font: SANS, size: 18, color: LGRAY }),
-                     { align: AlignmentType.CENTER, after: 0 }),
-            ],
-        });
-
-        const lhTable = new Table({
-            width: { size: CONTENT_W, type: WidthType.DXA },
-            columnWidths: [900, CONTENT_W - 900],
-            rows: [new TableRow({ children: [logoCell, textCell] })],
-            borders: {
-                top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE },
-                left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE },
-                insideH: { style: BorderStyle.NONE }, insideV: { style: BorderStyle.NONE },
-            },
-        });
-
-        return [lhTable, new Paragraph({
-            border: { bottom: { style: BorderStyle.SINGLE, size: 8, color: MID, space: 1 } },
-            spacing: { before: 0, after: 40 },
-            children: [],
-        })];
-    }
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 1 — COVER
-       Mirrors the live preview's .cover-body (flex, justify-content:center):
-       the title block is true vertically centred within the space left on
-       the page below the repeating letterhead header — done by wrapping it
-       in a single borderless table cell with verticalAlign CENTER and a
-       row height that spans the remaining usable page height, instead of
-       a fixed blankLine() spacer (which only "estimates" the centre and
-       drifts off whenever the header's actual rendered height differs).
-    ══════════════════════════════════════════════════════════════════ */
-    const TABLE_NO_BORDERS = {
-        top:     { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE },
-        left:    { style: BorderStyle.NONE }, right:  { style: BorderStyle.NONE },
-        insideH: { style: BorderStyle.NONE }, insideV: { style: BorderStyle.NONE },
-    };
-
-    /* Usable page height below the (enlarged) top margin + header, above
-       the bottom margin. Kept a little under the theoretical max so it
-       never spills onto a second page even if the header wraps to 3 lines. */
-    const COVER_CELL_HEIGHT = PAGE_H - (MARGIN + 720) - MARGIN - 1100; // ≈ 10844 dxa
-
-    /* Reusable: wraps arbitrary paragraph(s) in a full-height, vertically
-       centred table cell — used by every "cover" page (Page 1, LOI Cover,
-       Calendar Cover) so they all centre the same way as the live preview. */
-    function centerCoverPage(paragraphs) {
-        return [
-            new Table({
-                width: { size: CONTENT_W, type: WidthType.DXA },
-                borders: TABLE_NO_BORDERS,
-                rows: [new TableRow({
-                    height: { value: COVER_CELL_HEIGHT, rule: 'atLeast' },
-                    children: [new TableCell({
-                        borders: TABLE_NO_BORDERS,
-                        width: { size: CONTENT_W, type: WidthType.DXA },
-                        verticalAlign: VerticalAlign.CENTER,
-                        children: paragraphs,
-                    })],
-                })],
-            }),
-            pageBreak(),
-        ];
-    }
-
-    const coverSection = centerCoverPage([
-        para(run(gtBR('pv_cover_dept') || 'SCHOOL CALENDAR', {
-            font: SERIF, size: 92, bold: true, color: NAVY,
-        }), { align: AlignmentType.CENTER, after: 160 }),
-        para(run(gt('pv_cover_sy') || 'S.Y. 2026–2027', {
-            font: SERIF, size: 52, italic: true, color: GRAY,
-        }), { align: AlignmentType.CENTER }),
-    ]);
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 2 — TRANSMITTAL
-    ══════════════════════════════════════════════════════════════════ */
-    const attachedEl   = document.getElementById('pv_attached_list');
-    const attachedItems = attachedEl
-        ? Array.from(attachedEl.querySelectorAll('li')).map(li => li.textContent.trim())
-        : [];
-    const openDate  = gt('pv_trans_opening');
-    const closeDate = gt('pv_trans_closing');
-    const totalDays = gt('pv_trans_total_days');
-    const sy        = gt('pv_sy_ltr') || '';
-
-    const transmittalSection = [
-        blankLine(20),
-        p(gt('pv_rd_name'),    { bold: true }),
-        p(gt('pv_rd_pos')),
-        p(gt('pv_rd_office')),
-        blankLine(8),
-        para([
-            run('Thru:  ', { bold: true }),
-            run(gt('pv_sds_name'), { bold: true }),
-        ]),
-        p(gt('pv_sds_pos')),
-        p(gt('pv_sds_office')),
-        p(gt('pv_sds_city')),
-        blankLine(8),
-        p('Dear Sir/Ma\'am,'),
-        blankLine(4),
-        p('Greetings in Christ!'),
-        blankLine(4),
-        p(`We are pleased to submit to your good office the documents listed below for the School Year ${sy} for your review and consideration.`),
-        blankLine(4),
-        p('The following documents are attached:'),
-        ...attachedItems.map(item => new Paragraph({
-            numbering: { reference: 'bullets', level: 0 },
-            children: [run(item)],
-        })),
-        blankLine(4),
-        p(`We will commence the school year ${sy} on ${openDate}, and conclude on ${closeDate}. Our primary mode of instruction will be full face-to-face learning. This calendar ensures a total of ${totalDays} days in full compliance with DepEd policies. Thank you so much and God bless!`),
-        blankLine(4),
-        p('Sincerely,'),
-        ...sigBlock(gt('pv_principal'), gt('pv_principal_title'), gt('pv_principal_contact')),
-        pageBreak(),
-    ];
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 3 — LOI COVER
-    ══════════════════════════════════════════════════════════════════ */
-    const loiCoverSection = centerCoverPage([
-        para(run('Letter of Intent', { font: SERIF, size: 92, bold: true, color: NAVY }),
-             { align: AlignmentType.CENTER }),
-    ]);
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 4 — LOI
-    ══════════════════════════════════════════════════════════════════ */
-    const loiSection = [
-        blankLine(20),
-        p(gt('pv_loi_to_name')  || gt('pv_rd_name2')   || gt('pv_rd_name'),    { bold: true }),
-        p(gt('pv_loi_to_pos')   || gt('pv_rd_pos2')    || gt('pv_rd_pos')),
-        p(gt('pv_loi_to_org1')  || gt('pv_rd_office2') || gt('pv_rd_office')),
-        p(gt('pv_loi_to_org2')),
-        p(gt('pv_loi_to_org3')),
-        p(gt('pv_loi_to_org4')),
-        blankLine(8),
-        para([run('Thru:  ', { bold: true }),
-              run(gt('pv_loi_thru_name') || gt('pv_sds_name2') || gt('pv_sds_name'), { bold: true })]),
-        p(gt('pv_loi_thru_pos')  || gt('pv_sds_pos2')    || gt('pv_sds_pos')),
-        p(gt('pv_loi_thru_org1') || gt('pv_sds_office2') || gt('pv_sds_office')),
-        p(gt('pv_loi_thru_org2') || gt('pv_sds_city2')   || gt('pv_sds_city')),
-        blankLine(8),
-        p('Dear Sir/Ma\'am,'),
-        blankLine(4),
-        p('Greetings of peace!'),
-        blankLine(4),
-        p(gt('pv_loi_p1')),
-        blankLine(4),
-        p(gt('pv_loi_p2')),
-        blankLine(4),
-        p(gt('pv_loi_closing')),
-        blankLine(4),
-        p('Truly yours,'),
-        ...sigBlock(gt('pv_principal2'), gt('pv_principal_title2'), gt('pv_principal_contact2')),
-        pageBreak(),
-    ];
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 5 — CALENDAR COVER
-    ══════════════════════════════════════════════════════════════════ */
-    const calCoverSection = centerCoverPage([
-        para(run(gtBR('pv_cal_cover_title') || 'SCHOOL CALENDAR', {
-            font: SERIF, size: 92, bold: true, color: NAVY,
-        }), { align: AlignmentType.CENTER, after: 160 }),
-        para(run(gt('pv_cal_cover_sy') || 'S.Y. 2026–2027', {
-            font: SERIF, size: 52, italic: true, color: GRAY,
-        }), { align: AlignmentType.CENTER }),
-    ]);
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 6 — CALENDAR SUMMARY
-    ══════════════════════════════════════════════════════════════════ */
-    const sumRows = Array.from(document.querySelectorAll('#pv_sum_simple tr'));
-    const COL1 = Math.round(CONTENT_W * 0.6);
-    const COL2 = CONTENT_W - COL1;
-
-    const summaryTableRows = [
-        new TableRow({
-            tableHeader: true,
-            children: [
-                new TableCell({
-                    borders: ALL_BORDERS, width: { size: COL1, type: WidthType.DXA },
-                    shading: { fill: NAVY, type: ShadingType.CLEAR },
-                    margins: { top: 80, bottom: 80, left: 120, right: 120 },
-                    children: [para(run('MONTH', { font: SANS, bold: true, size: 20, color: WHITE }),
-                                   { align: AlignmentType.LEFT })],
-                }),
-                new TableCell({
-                    borders: ALL_BORDERS, width: { size: COL2, type: WidthType.DXA },
-                    shading: { fill: NAVY, type: ShadingType.CLEAR },
-                    margins: { top: 80, bottom: 80, left: 120, right: 120 },
-                    children: [para(run('SCHOOL DAYS', { font: SANS, bold: true, size: 20, color: WHITE }),
-                                   { align: AlignmentType.CENTER })],
-                }),
-            ],
-        }),
-        ...sumRows.map((tr, i) => {
-            const tds  = tr.querySelectorAll('td');
-            const fill = i % 2 === 0 ? 'F3F4F6' : WHITE;
-            return new TableRow({
-                children: [
-                    new TableCell({
-                        borders: ALL_BORDERS, width: { size: COL1, type: WidthType.DXA },
-                        shading: { fill, type: ShadingType.CLEAR },
-                        margins: { top: 60, bottom: 60, left: 120, right: 120 },
-                        children: [para(run((tds[0] || {}).textContent || '', { font: SERIF, size: 22 }))],
-                    }),
-                    new TableCell({
-                        borders: ALL_BORDERS, width: { size: COL2, type: WidthType.DXA },
-                        shading: { fill, type: ShadingType.CLEAR },
-                        margins: { top: 60, bottom: 60, left: 120, right: 120 },
-                        children: [para(run((tds[1] || {}).textContent || '', { font: SERIF, size: 22 }),
-                                       { align: AlignmentType.CENTER })],
-                    }),
-                ],
-            });
-        }),
-    ];
-
-    /* ── School Days per Quarter/Semester table — mirrors #pv_sum_term,
-       which buildSummaryTables() populates with term-hdr / sub-total /
-       total-row rows. Previously this table was never read, so the
-       Quarter/Semester breakdown silently disappeared from the .docx
-       export even though it renders fine in the live preview.        */
-    const termRowsEls = Array.from(document.querySelectorAll('#pv_sum_term_page tr'));
-    const termTableRows = [
-        new TableRow({
-            tableHeader: true,
-            children: [
-                new TableCell({
-                    borders: ALL_BORDERS, width: { size: COL1, type: WidthType.DXA },
-                    shading: { fill: NAVY, type: ShadingType.CLEAR },
-                    margins: { top: 80, bottom: 80, left: 120, right: 120 },
-                    children: [para(run('MONTH', { font: SANS, bold: true, size: 20, color: WHITE }),
-                                   { align: AlignmentType.LEFT })],
-                }),
-                new TableCell({
-                    borders: ALL_BORDERS, width: { size: COL2, type: WidthType.DXA },
-                    shading: { fill: NAVY, type: ShadingType.CLEAR },
-                    margins: { top: 80, bottom: 80, left: 120, right: 120 },
-                    children: [para(run('SCHOOL DAYS', { font: SANS, bold: true, size: 20, color: WHITE }),
-                                   { align: AlignmentType.CENTER })],
-                }),
-            ],
-        }),
-        ...termRowsEls.map((tr, i) => {
-            const tds = tr.querySelectorAll('td');
-            const isTermHdr  = tr.classList.contains('term-hdr');
-            const isSubTotal = tr.classList.contains('sub-total');
-            const isTotal    = tr.classList.contains('total-row');
-
-            /* Term/Quarter/Semester header rows span both columns, e.g. "QUARTER 1" */
-            if (isTermHdr) {
-                return new TableRow({
-                    children: [
-                        new TableCell({
-                            borders: ALL_BORDERS, width: { size: CONTENT_W, type: WidthType.DXA },
-                            columnSpan: 2,
-                            shading: { fill: 'E8EDF4', type: ShadingType.CLEAR },
-                            margins: { top: 60, bottom: 60, left: 120, right: 120 },
-                            children: [para(run((tds[0] || {}).textContent || '',
-                                               { font: SANS, bold: true, size: 17, color: NAVY }),
-                                           { align: AlignmentType.CENTER })],
-                        }),
-                    ],
-                });
-            }
-
-            const fill = isTotal ? NAVY : isSubTotal ? 'F0F4F8' : (i % 2 === 0 ? 'F3F4F6' : WHITE);
-            const textColor = isTotal ? WHITE : GRAY;
-            const fontFace = (isTotal || isSubTotal) ? SANS : SERIF;
-            const fontSize = isTotal ? 20 : isSubTotal ? 19 : 22;
-
-            return new TableRow({
-                children: [
-                    new TableCell({
-                        borders: ALL_BORDERS, width: { size: COL1, type: WidthType.DXA },
-                        shading: { fill, type: ShadingType.CLEAR },
-                        margins: { top: 60, bottom: 60, left: 120, right: 120 },
-                        children: [para(run((tds[0] || {}).textContent || '',
-                                           { font: fontFace, bold: isTotal || isSubTotal, size: fontSize, color: textColor }),
-                                       { align: (isTotal || isSubTotal) ? AlignmentType.CENTER : AlignmentType.LEFT })],
-                    }),
-                    new TableCell({
-                        borders: ALL_BORDERS, width: { size: COL2, type: WidthType.DXA },
-                        shading: { fill, type: ShadingType.CLEAR },
-                        margins: { top: 60, bottom: 60, left: 120, right: 120 },
-                        children: [para(run((tds[1] || {}).textContent || '',
-                                           { font: fontFace, bold: isTotal || isSubTotal, size: fontSize, color: textColor }),
-                                       { align: AlignmentType.CENTER })],
-                    }),
-                ],
-            });
-        }),
-    ];
-
-    const summarySection = [
-        blankLine(12),
-        para(run(gtBR('pv_sum_heading') || 'SCHOOL CALENDAR SUMMARY', {
-            font: SANS, bold: true, size: 24, color: NAVY,
-        }), { align: AlignmentType.CENTER, after: 160 }),
-        new Table({
-            width: { size: CONTENT_W, type: WidthType.DXA },
-            columnWidths: [COL1, COL2],
-            rows: summaryTableRows,
-        }),
-        blankLine(10),
-        p('Prepared By:', { bold: true, font: SANS }),
-        ...sigBlock(gt('pv_sum_principal'), gt('pv_sum_principal_title')),
-        blankLine(6),
-        p('Recommending Approval:', { bold: true, font: SANS }),
-        ...sigBlock(gt('pv_recommending'), gt('pv_rec_pos'), gt('pv_rec_org')),
-        blankLine(6),
-        p('Approved:', { bold: true, font: SANS }),
-        ...sigBlock(gt('pv_approved'), gt('pv_app_pos'), gt('pv_app_org')),
-        pageBreak(),
-    ];
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 7 — SCHOOL DAYS PER QUARTER/SEMESTER (own page, mirrors the
-       standalone pg-summary-term page in the live builder)
-    ══════════════════════════════════════════════════════════════════ */
-    const termPageSection = [
-        blankLine(12),
-        para(run(gtBR('pv_sum_heading') || 'SCHOOL CALENDAR SUMMARY', {
-            font: SANS, bold: true, size: 24, color: NAVY,
-        }), { align: AlignmentType.CENTER, after: 160 }),
-        new Table({
-            width: { size: CONTENT_W, type: WidthType.DXA },
-            columnWidths: [COL1, COL2],
-            rows: termTableRows,
-        }),
-        blankLine(10),
-        p('Prepared By:', { bold: true, font: SANS }),
-        ...sigBlock(gt('pv_sum_principal7') || gt('pv_sum_principal'), gt('pv_sum_principal_title7') || gt('pv_sum_principal_title')),
-        blankLine(6),
-        p('Recommending Approval:', { bold: true, font: SANS }),
-        ...sigBlock(gt('pv_recommending7') || gt('pv_recommending'), gt('pv_rec_pos7') || gt('pv_rec_pos'), gt('pv_rec_org7') || gt('pv_rec_org')),
-        blankLine(6),
-        p('Approved:', { bold: true, font: SANS }),
-        ...sigBlock(gt('pv_approved7') || gt('pv_approved'), gt('pv_app_pos7') || gt('pv_app_pos'), gt('pv_app_org7') || gt('pv_app_org')),
-        pageBreak(),
-    ];
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGE 7 — CHECKLIST
-    ══════════════════════════════════════════════════════════════════ */
-    const CHK_COLS = [720, Math.round((CONTENT_W - 720) * 0.65), Math.round((CONTENT_W - 720) * 0.35)];
-    const chkRows  = getChecklistDisplayItems().map((item, idx) => {
-        const remarkText = getChecklistRemarkText(item);
-        return new TableRow({
-            children: [
-                new TableCell({
-                    borders: ALL_BORDERS, width: { size: CHK_COLS[0], type: WidthType.DXA },
-                    margins: { top: 60, bottom: 60, left: 80, right: 80 },
-                    children: [para(run(`${idx + 1}.`, { font: SERIF, size: 22 }))],
-                }),
-                new TableCell({
-                    borders: ALL_BORDERS, width: { size: CHK_COLS[1], type: WidthType.DXA },
-                    margins: { top: 60, bottom: 60, left: 100, right: 100 },
-                    children: [para(run(item.label || '', { font: SERIF, size: 22 }))],
-                }),
-                new TableCell({
-                    borders: ALL_BORDERS, width: { size: CHK_COLS[2], type: WidthType.DXA },
-                    margins: { top: 60, bottom: 60, left: 100, right: 100 },
-                    children: [para(run(remarkText, { font: SERIF, size: 22 }))],
-                }),
-            ],
-        });
-    });
-
-    const checklistSection = [
-        blankLine(12),
-        para(run('CHECKLIST FOR SUBMISSION OF CALENDAR ACTIVITIES', {
-            font: SANS, bold: true, size: 22, color: NAVY,
-        }), { align: AlignmentType.CENTER, after: 160 }),
-        para([run('Name of School: ', { font: SANS, bold: true, size: 22 }),
-              run(gt('pv_chk_school'), { font: SANS, size: 22 })]),
-        para([run('Location/Address: ', { font: SANS, bold: true, size: 22 }),
-              run(gt('pv_chk_address'), { font: SANS, size: 22 })]),
-        para([run('School ID: ', { font: SANS, bold: true, size: 22 }),
-              run(gt('pv_chk_school_id'), { font: SANS, size: 22 })]),
-        para([run('Proposed: ', { font: SANS, bold: true, size: 22 }),
-              run(gt('pv_chk_proposed'), { font: SANS, size: 22 })]),
-        blankLine(12),
-        new Table({
-            width: { size: CONTENT_W, type: WidthType.DXA },
-            columnWidths: CHK_COLS,
-            rows: [
-                new TableRow({
-                    tableHeader: true,
-                    children: ['No.', 'Requirements', 'Remarks'].map((h, i) =>
-                        new TableCell({
-                            borders: ALL_BORDERS, width: { size: CHK_COLS[i], type: WidthType.DXA },
-                            shading: { fill: NAVY, type: ShadingType.CLEAR },
-                            margins: { top: 80, bottom: 80, left: 80, right: 80 },
-                            children: [para(run(h, { font: SANS, bold: true, size: 20, color: WHITE }))],
-                        })
-                    ),
-                }),
-                ...chkRows,
-            ],
-        }),
-        blankLine(12),
-        p('Checked by:', { bold: true, font: SANS }),
-        ...sigBlock(gt('pv_chk_checked_by'), ''),
-        pageBreak(),
-    ];
-
-    /* ══════════════════════════════════════════════════════════════════
-       PAGES 8-9 — MONTHLY CALENDAR
-       Layout: 2-column table per month (left = activity list, right = mini-cal)
-       SVG markers are reproduced as Unicode equivalents:
-         holiday  → X  red (the calendar grid forms the box)
-         activity → □  (square)   dark gray
-         exam     → △  (triangle) amber
-         start    → green book marker
-         end      → gold graduation-cap marker
-    ══════════════════════════════════════════════════════════════════ */
-
-    /* Marker legend in text for the mini-cal column */
-    function markerSymbol(markType) {
-        if (markType === 'holiday')  return { text: 'X', color: RED };
-        if (markType === 'activity') return { text: '□', color: GRAY };
-        if (markType === 'exam')     return { text: '△', color: '854D0E' };
-        return { text: '●', color: LGRAY };
-    }
-
-    /* Strip '#' and uppercase a hex color string (docx wants bare hex). */
-    function hexNoHash(hex) {
-        return ((hex || '#64748B') + '').replace('#', '').toUpperCase() || '64748B';
-    }
-
-    /* Blend a hex color toward white to make a pastel row background,
-       mirroring how the built-in categories (holiday/activity/exam) each
-       get a light tinted row behind their navy/red/amber text. */
-    function tintHex(hex, amt = 0.88) {
-        const h = hexNoHash(hex);
-        const r = parseInt(h.substr(0, 2), 16) || 0;
-        const g = parseInt(h.substr(2, 2), 16) || 0;
-        const b = parseInt(h.substr(4, 2), 16) || 0;
-        const mix = c => Math.round(c + (255 - c) * amt);
-        return [mix(r), mix(g), mix(b)].map(c => c.toString(16).padStart(2, '0')).join('').toUpperCase();
-    }
-
-    function buildMonthBlock(y, m) {
-        const MONTH_NAMES_LOCAL = ['January','February','March','April','May','June',
-                                    'July','August','September','October','November','December'];
-        const DAY_SHORT_LOCAL = ['Su','Mo','Tu','We','Th','Fr','Sa'];
-
-        const mName     = MONTH_NAMES_LOCAL[m];
-        const totalDays = daysInMonth(y, m);
-        const firstDow  = new Date(y, m, 1).getDay();
-        const sd        = schoolDaysInMonth(y, m);
-
-        /* ── opening / closing detection ── */
-        const openingRaw = (document.getElementById('f_opening') || {}).value || '';
-        const closingRaw = (document.getElementById('f_closing') || {}).value || '';
-        let openY=null,openM=null,openD=null,closeY=null,closeM=null,closeD=null;
-        if (openingRaw) { const d=new Date(openingRaw+'T00:00'); openY=d.getFullYear(); openM=d.getMonth(); openD=d.getDate(); }
-        if (closingRaw) { const d=new Date(closingRaw+'T00:00'); closeY=d.getFullYear(); closeM=d.getMonth(); closeD=d.getDate(); }
-        const isOpenMo  = openY===y && openM===m;
-        const isCloseMo = closeY===y && closeM===m;
-
-        /* ════════════════════════════════════════════
-           RIGHT: mini-cal table  (42% of content width)
-           Mirrors the web view exactly:
-           • Month banner followed by day abbreviations
-           • Sun/Sat in soft red
-           • Holidays: red X on a pale red grid cell
-           • Activities and exams: blue school-day shade
-           • Start/End of classes: green/gold filled cell
-           • Class-days footer spanning all 7 cols
-        ════════════════════════════════════════════ */
-        const CAL_W = Math.round(CONTENT_W * 0.44);
-        const cellW = Math.floor(CAL_W / 7);
-        const colWs = Array(7).fill(cellW);
-
-        /* Day-header row — matches preview: no fill bar, small colored caps
-           text directly on white (sun/sat red, weekdays slate-gray). */
-        const monthHeaderRow = new TableRow({
-            cantSplit: true,
-            children: [new TableCell({
-                columnSpan: 7,
-                borders: {
-                    top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE },
-                    left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE },
-                },
-                width: { size: CAL_W, type: WidthType.DXA },
-                shading: { fill: '0A1F3D', type: ShadingType.CLEAR },
-                margins: { top: 60, bottom: 60, left: 40, right: 40 },
-                children: [para(run(mName.toUpperCase(), { font: SANS, bold: true, size: 18, color: WHITE }), { align: AlignmentType.CENTER })],
-            })],
-        });
-        const headerRow = new TableRow({
-            cantSplit: true,
-            children: DAY_SHORT_LOCAL.map((d, i) => new TableCell({
-                borders: {
-                    top:    { style: BorderStyle.NONE },
-                    bottom: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
-                    left:   { style: BorderStyle.SINGLE, size: 4, color: 'D1D5DB' },
-                    right:  { style: BorderStyle.SINGLE, size: 4, color: 'D1D5DB' },
-                },
-                width: { size: colWs[i], type: WidthType.DXA },
-                shading: { fill: WHITE, type: ShadingType.CLEAR },
-                margins: { top: 30, bottom: 30, left: 10, right: 10 },
-                children: [para(run(d.toUpperCase(), {
-                    font: SANS, bold: true, size: 13,
-                    color: (i===0||i===6) ? '94A3B8' : '64748B',
-                }), { align: AlignmentType.CENTER })],
-            })),
-        });
-
-        /* Day rows */
-        const dayRows = [];
-        let cells = [];
-        let cellCount = 0;
-
-        const NO_CELL_BORDER = { style: BorderStyle.SINGLE, size: 4, color: 'D1D5DB' };
-        const THIN_BORDERS = { top: NO_CELL_BORDER, bottom: NO_CELL_BORDER, left: NO_CELL_BORDER, right: NO_CELL_BORDER };
-
-        for (let i = 0; i < firstDow; i++) {
-            cells.push(new TableCell({
-                borders: THIN_BORDERS,
-                width: { size: colWs[cellCount%7], type: WidthType.DXA },
-                shading: { fill: 'F8FAFC', type: ShadingType.CLEAR },
-                margins: { top: 36, bottom: 36, left: 10, right: 10 },
-                children: [para(run('', { size: 16 }), { align: AlignmentType.CENTER })],
-            }));
-            cellCount++;
-        }
-
-        for (let d = 1; d <= totalDays; d++) {
-            if (cellCount > 0 && cellCount % 7 === 0) {
-                dayRows.push(new TableRow({ cantSplit: true, children: cells }));
-                cells = [];
-            }
-            const dow    = new Date(y, m, d).getDay();
-            const isWknd = dow === 0 || dow === 6;
-            const k      = mkKey(y, m, d);
-            const mark   = marks[k] || savedMarks[k];
-            const markLegend = mark ? legends[mark] : null;
-            const cellDate = new Date(y, m, d);
-            const inClassRange = (!openingRaw || cellDate >= new Date(openingRaw + 'T00:00'))
-                && (!closingRaw || cellDate <= new Date(closingRaw + 'T00:00'));
-            const isSchoolDate = !isWknd && inClassRange
-                && (mark ? mark !== 'holiday' && (markLegend ? markLegend.includeInSchoolDays !== false : true) : !isWknd);
-            const isStart = isOpenMo  && d === openD;
-            const isEnd   = isCloseMo && d === closeD;
-
-            let fill   = WHITE;
-            let txtClr = isWknd ? '94A3B8' : '374151';
-            let dayTxt = String(d);
-            let prefix = '';
-            let strike = false;
-
-            if (isStart && isEnd)        { fill = '15803D'; txtClr = WHITE; }
-            else if (isStart)            { fill = '15803D'; txtClr = WHITE; }
-            else if (isEnd)              { fill = 'B8860B'; txtClr = WHITE; }
-            else if (mark === 'holiday') { fill = 'FEE2E2'; txtClr = 'DC2626'; prefix = 'X '; strike = false; }
-            else if (mark === 'activity') { fill = isSchoolDate ? 'BFDBFE' : (isWknd ? 'F8FAFC' : WHITE); txtClr = isSchoolDate ? '1D4ED8' : '374151'; prefix = '□ '; }
-            else if (mark === 'exam')     { fill = isSchoolDate ? 'BFDBFE' : (isWknd ? 'F8FAFC' : WHITE); txtClr = isSchoolDate ? '1D4ED8' : '374151'; prefix = '△ '; }
-            else if (mark && legends[mark]) {
-                /* School-day custom categories use the common blue fill. */
-                const customLeg   = legends[mark];
-                const customColor = hexNoHash(customLeg.color);
-                fill   = isSchoolDate ? 'BFDBFE' : tintHex(customColor, 0.8);
-                txtClr = isSchoolDate ? '1D4ED8' : customColor;
-                prefix = '';
-            }
-            else if (isSchoolDate)       { fill = 'BFDBFE'; txtClr = '1D4ED8'; }
-            else if (isWknd)            { fill = 'F8FAFC'; }
-
-            const dayRun = new TextRun({
-                text: prefix + dayTxt,
-                font: SANS,
-                size: 14,
-                color: txtClr,
-                bold: isStart || isEnd,
-                strike: false,
-            });
-            const dayRuns = [];
-            if (isStart) dayRuns.push(new TextRun({ text: '📖 ', font: SANS, size: 12, color: '15803D' }));
-            if (isEnd) dayRuns.push(new TextRun({ text: '🎓 ', font: SANS, size: 12, color: 'B8860B' }));
-            dayRuns.push(dayRun);
-
-            cells.push(new TableCell({
-                borders: THIN_BORDERS,
-                width: { size: colWs[cellCount%7], type: WidthType.DXA },
-                shading: { fill, type: ShadingType.CLEAR },
-                margins: { top: 36, bottom: 36, left: 10, right: 10 },
-                children: [new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 0, after: 0 }, children: dayRuns })],
-            }));
-            cellCount++;
-        }
-
-        /* trailing blank cells */
-        const rem = 7 - (cellCount % 7);
-        if (rem < 7) {
-            for (let i = 0; i < rem; i++) {
-                cells.push(new TableCell({
-                    borders: THIN_BORDERS,
-                    width: { size: colWs[cellCount%7], type: WidthType.DXA },
-                    shading: { fill: 'F8FAFC', type: ShadingType.CLEAR },
-                    margins: { top: 36, bottom: 36, left: 10, right: 10 },
-                    children: [para(run('', { size: 16 }), { align: AlignmentType.CENTER })],
-                }));
-                cellCount++;
-            }
-        }
-        if (cells.length) dayRows.push(new TableRow({ cantSplit: true, children: cells }));
-
-        /* Class days footer */
-        dayRows.push(new TableRow({
-            cantSplit: true,
-            children: [new TableCell({
-                borders: {
-                    top:    { style: BorderStyle.SINGLE,  size: 4,  color: 'CBD5E1' },
-                    bottom: { style: BorderStyle.SINGLE,  size: 4,  color: 'CBD5E1' },
-                    left:   { style: BorderStyle.SINGLE,  size: 4,  color: 'CBD5E1' },
-                    right:  { style: BorderStyle.SINGLE,  size: 4,  color: 'CBD5E1' },
-                },
-                columnSpan: 7,
-                shading: { fill: 'F1F5F9', type: ShadingType.CLEAR },
-                margins: { top: 40, bottom: 40, left: 80, right: 80 },
-                children: [para(run(`Class days: ${sd}`, { font: SANS, bold: true, size: 18, color: '0A1F3D' }),
-                               { align: AlignmentType.RIGHT })],
-            })],
-        }));
-
-        const miniCalTable = new Table({
-            width: { size: CAL_W, type: WidthType.DXA },
-            columnWidths: colWs,
-            rows: [monthHeaderRow, headerRow, ...dayRows],
-            borders: {
-                top:     { style: BorderStyle.NONE },
-                bottom:  { style: BorderStyle.NONE },
-                left:    { style: BorderStyle.NONE },
-                right:   { style: BorderStyle.NONE },
-                insideH: { style: BorderStyle.NONE },
-                insideV: { style: BorderStyle.NONE },
-            },
-        });
-
-        /* ════════════════════════════════════════════
-           LEFT: activity list  (58% of content width)
-           One row per
-           date-range entry with day number + symbol + label.
-           Mirrors the web view left panel exactly.
-        ════════════════════════════════════════════ */
-        const ACT_W = CONTENT_W - CAL_W;
-        const DATE_W = Math.round(ACT_W * 0.14);
-        const EVENT_W = ACT_W - DATE_W;
-
-        /* Collect & group entries */
-        const monthMarks = Object.entries(marks).filter(([k]) => {
-            const [ky,km] = k.split('-').map(Number); return ky===y && km===m;
-        }).sort((a,b) => parseInt(a[0].split('-')[2]) - parseInt(b[0].split('-')[2]));
-
-        const sameStartEnd = openY===closeY && openM===closeM && openD===closeD && openD!==null;
-        const specialDayKeys = new Set();
-        if (sameStartEnd && isOpenMo && openD) specialDayKeys.add(mkKey(openY, openM, openD));
-        else {
-            if (isOpenMo && openD) specialDayKeys.add(mkKey(openY, openM, openD));
-            if (isCloseMo && closeD) specialDayKeys.add(mkKey(closeY, closeM, closeD));
-        }
-        const monthNoteOnly = Object.entries(savedRemarks).filter(([k]) => {
-            const [ky,km] = k.split('-').map(Number); return ky===y && km===m && !savedMarks[k] && !specialDayKeys.has(k);
-        }).map(([k]) => [k, '__note_only__']);
-
-        let combined = [...monthMarks, ...monthNoteOnly];
-        if (sameStartEnd && isOpenMo && openD) {
-            combined.push([mkKey(openY,openM,openD),'__start_end__']);
-        } else {
-            if (isOpenMo  && openD)  combined.push([mkKey(openY,openM,openD), '__start__']);
-            if (isCloseMo && closeD) combined.push([mkKey(closeY,closeM,closeD), '__end__']);
-        }
-        combined.sort((a,b) => parseInt(a[0].split('-')[2]) - parseInt(b[0].split('-')[2]));
-
-        const grouped = [];
-        combined.forEach(([k,type]) => {
-            const day  = parseInt(k.split('-')[2], 10);
-            const rmk  = savedRemarks[k] || '';
-            const last = grouped[grouped.length-1];
-            const canMerge = !!last && last.type===type && last.remark===rmk && day===last.endDay+1 && type!=='__start__';
-            if (canMerge) { last.endDay = day; return; }
-            grouped.push({ type, remark: rmk, startDay: day, endDay: day });
-        });
-
-        /* Activity table rows */
-        const ACT_BORDER = { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' };
-        const ACT_BORDERS = { top: ACT_BORDER, bottom: ACT_BORDER, left: ACT_BORDER, right: ACT_BORDER };
-
-        const actRows = [];
-
-        if (grouped.length === 0) {
-            actRows.push(new TableRow({
-                cantSplit: true,
-                children: [new TableCell({
-                    columnSpan: 2,
-                    borders: ACT_BORDERS,
-                    margins: { top: 60, bottom: 60, left: 120, right: 80 },
-                    children: [para(run('— No activities marked', { font: SERIF, size: 18, color: '94A3B8', italic: true }))],
-                })],
-            }));
-        } else {
-            grouped.forEach((entry, idx) => {
-                const dayLabel = entry.startDay === entry.endDay
-                    ? String(entry.startDay)
-                    : `${entry.startDay}–${entry.endDay}`;
-
-                let symTxt = '', symColor = '64748B', labelTxt, labelColor = '374151', rowFill = 'F8FAFC', noteTxt = '';
-
-                if (entry.type === '__start_end__') {
-                    symTxt = '📖 🎓'; symColor = '15803D';
-                    labelTxt = 'Start and End of Classes'; labelColor = '15803D';
-                    rowFill = 'F0FDF4'; noteTxt = entry.remark || '';
-                } else if (entry.type === '__start__') {
-                    symTxt = '📖'; symColor = '15803D';
-                    labelTxt = 'Start of Classes'; labelColor = '15803D';
-                    rowFill = 'F0FDF4'; noteTxt = entry.remark || '';
-                } else if (entry.type === '__end__') {
-                    symTxt = '🎓'; symColor = 'B8860B';
-                    labelTxt = 'End of Classes'; labelColor = 'B8860B';
-                    rowFill = 'FFFBEB'; noteTxt = entry.remark || '';
-                } else if (entry.type === '__note_only__') {
-                    labelTxt = entry.remark || '';
-                    labelColor = '64748B'; rowFill = 'F8FAFC';
-                } else {
-                    const leg = legends[entry.type] || { label: entry.type, color: '#64748B', symbol: '●' };
-                    labelTxt = entry.remark || leg.label;
-                    if (entry.type === 'holiday')  { const sym = markerSymbol('holiday');  symTxt = sym.text; symColor = sym.color; labelColor = 'DC2626'; rowFill = 'FEF2F2'; }
-                    else if (entry.type === 'activity') { const sym = markerSymbol('activity'); symTxt = sym.text; symColor = sym.color; labelColor = '1D4ED8'; rowFill = 'F0F7FF'; }
-                    else if (entry.type === 'exam')     { const sym = markerSymbol('exam');     symTxt = sym.text; symColor = sym.color; labelColor = '854D0E'; rowFill = 'FFFBEB'; }
-                    else {
-                        /* Described custom events use their description alone;
-                           undescribed categories retain their label without a symbol. */
-                        const customColor = hexNoHash(leg.color);
-                        labelColor = entry.remark ? '374151' : customColor;
-                        rowFill = leg.includeInSchoolDays !== false ? 'BFDBFE' : tintHex(customColor, 0.9);
-                    }
-                }
-
-                actRows.push(new TableRow({
-                    cantSplit: true,
-                    children: [
-                        new TableCell({
-                            borders: ACT_BORDERS,
-                            width: { size: DATE_W, type: WidthType.DXA },
-                            shading: { fill: rowFill, type: ShadingType.CLEAR },
-                            margins: { top: 60, bottom: 60, left: 100, right: 50 },
-                            children: [para(run(dayLabel, { font: SANS, bold: true, size: 20, color: '0A1F3D' }))],
-                        }),
-                        new TableCell({
-                            borders: ACT_BORDERS,
-                            width: { size: EVENT_W, type: WidthType.DXA },
-                            shading: { fill: rowFill, type: ShadingType.CLEAR },
-                            margins: { top: 60, bottom: 60, left: 80, right: 80 },
-                            children: [
-                                para([...(symTxt ? [run(symTxt + '  ', { font: SANS, bold: true, size: 18, color: symColor })] : []),
-                                      run(labelTxt, { font: SERIF, size: entry.type === '__note_only__' ? 16 : 20, color: labelColor, italic: entry.type === '__note_only__' })]),
-                                ...(noteTxt ? [para(run(noteTxt, { font: SANS, size: 16, color: '64748B', italic: true }))] : []),
-                            ],
-                        }),
-                    ],
-                }));
-            });
-        }
-
-        const actTable = new Table({
-            width: { size: ACT_W, type: WidthType.DXA },
-            columnWidths: [DATE_W, EVENT_W],
-            rows: actRows,
-            borders: {
-                top:     { style: BorderStyle.NONE },
-                bottom:  { style: BorderStyle.NONE },
-                left:    { style: BorderStyle.NONE },
-                right:   { style: BorderStyle.NONE },
-                insideH: { style: BorderStyle.NONE },
-                insideV: { style: BorderStyle.NONE },
-            },
-        });
-
-        /* ── Outer wrapper: [activity list | mini-cal] ── */
-        return [
-            new Table({
-                width: { size: CONTENT_W, type: WidthType.DXA },
-                columnWidths: [ACT_W, CAL_W],
-                borders: {
-                    top:     { style: BorderStyle.SINGLE, size: 8, color: '0A1F3D' },
-                    bottom:  { style: BorderStyle.SINGLE, size: 8, color: '0A1F3D' },
-                    left:    { style: BorderStyle.SINGLE, size: 8, color: '0A1F3D' },
-                    right:   { style: BorderStyle.SINGLE, size: 8, color: '0A1F3D' },
-                    insideH: { style: BorderStyle.NONE },
-                    insideV: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-                },
-                rows: [new TableRow({
-                    children: [
-                        new TableCell({
-                            borders: NO_BORDERS,
-                            width: { size: ACT_W, type: WidthType.DXA },
-                            verticalAlign: VerticalAlign.TOP,
-                            children: [actTable],
-                        }),
-                        new TableCell({
-                            borders: NO_BORDERS,
-                            width: { size: CAL_W, type: WidthType.DXA },
-                            verticalAlign: VerticalAlign.TOP,
-                            margins: { top: 0, bottom: 0, left: 80, right: 0 },
-                            children: [
-                                miniCalTable,
-                            ],
-                        }),
-                    ],
-                })],
-            }),
-        ];
-    }
-
-    /* Legend box appended after month grid 2 */
-    function legendSection() {
-        const LGND_BORDER = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
-        const items = [
-            { symbol: 'X',  color: RED,      label: 'Declared Holidays' },
-            { symbol: '□', color: '1D4ED8', label: 'School activities' },
-            { symbol: '△', color: '854D0E', label: 'Quarter examination' },
-            { symbol: '📖', color: '15803D', label: 'Start of Classes' },
-            { symbol: '🎓', color: 'B8860B', label: 'End of Classes' },
-        ];
-        /* Append any custom categories the user created in the Calendar
-           Picker — using their real chosen color and symbol, not a
-           generic placeholder, so the Word export legend always matches
-           what was configured (and matches the day-box colors above). */
-        Object.entries(legends).forEach(([key, leg]) => {
-            if (DEFAULT_LEGENDS[key]) return; // holiday/activity/exam already covered above
-            items.push({ symbol: '■', color: hexNoHash(leg.color), label: leg.label || key });
-        });
-        const COLS_PER_ROW = 5;
-        const legendRows = [];
-        for (let i = 0; i < items.length; i += COLS_PER_ROW) {
-            legendRows.push(items.slice(i, i + COLS_PER_ROW));
-        }
-        return [
-            blankLine(8),
-            new Table({
-                width: { size: CONTENT_W, type: WidthType.DXA },
-                columnWidths: [CONTENT_W],
-                borders: {
-                    top:     LGND_BORDER, bottom: LGND_BORDER,
-                    left:    LGND_BORDER, right:  LGND_BORDER,
-                    insideH: { style: BorderStyle.NONE },
-                    insideV: { style: BorderStyle.NONE },
-                },
-                rows: [new TableRow({
-                    children: [new TableCell({
-                        shading: { fill: 'F8FAFC', type: ShadingType.CLEAR },
-                        margins: { top: 100, bottom: 100, left: 160, right: 160 },
-                        children: [
-                            para(run('Legend:', { font: SANS, bold: true, size: 22, color: NAVY }), { after: 80 }),
-                            new Table({
-                                width: { size: CONTENT_W - 320, type: WidthType.DXA },
-                                columnWidths: Array(COLS_PER_ROW).fill(Math.floor((CONTENT_W - 320) / COLS_PER_ROW)),
-                                borders: {
-                                    top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE },
-                                    left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE },
-                                    insideH: { style: BorderStyle.NONE }, insideV: { style: BorderStyle.NONE },
-                                },
-                                rows: legendRows.map(rowItems => new TableRow({
-                                    children: Array.from({ length: COLS_PER_ROW }, (_, ci) => rowItems[ci]).map(it => new TableCell({
-                                        borders: {
-                                            top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE },
-                                            left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE },
-                                        },
-                                        margins: { top: 30, bottom: 30, left: 40, right: 40 },
-                                        children: [new Paragraph({
-                                            spacing: { before: 0, after: 0 },
-                                            children: it ? [
-                                                new TextRun({ text: it.symbol + '  ', font: SANS, bold: true, size: 22, color: it.color }),
-                                                new TextRun({ text: it.label, font: SERIF, size: 20, color: GRAY }),
-                                            ] : [],
-                                        })],
-                                    })),
-                                })),
-                            }),
-                        ],
-                    })],
-                })],
-            }),
-        ];
-    }
-
-    /* ── Assemble monthly pages ── */
-    function buildMonthlySection(heading, months, appendLegend) {
-        const isFirstHalf = months === ACAD_MONTHS.slice(0, 6);
-        const rows = [
-            blankLine(2),
-            para(run(heading, { font: SANS, bold: true, size: 24, color: NAVY }),
-                 { align: AlignmentType.CENTER, after: 80 }),
-        ];
-        months.forEach(({ y, m }) => {
-            const block = buildMonthBlock(y, m);
-            if (Array.isArray(block)) rows.push(...block);
-            else rows.push(block);
-        });
-        if (appendLegend) rows.push(...legendSection());
-        return rows;
-    }
-
-    const heading1 = gt('pv_monthly_heading_1') || 'SCHOOL CALENDAR';
-    const heading2 = gt('pv_monthly_heading_2') || 'SCHOOL CALENDAR';
-
-    const monthly1 = buildMonthlySection(heading1, ACAD_MONTHS.slice(0, 6), false);
-    const monthly2 = buildMonthlySection(heading2, ACAD_MONTHS.slice(6),    true);
-    monthly2.unshift(pageBreak());
-
-    /* ══════════════════════════════════════════════════════════════════
-       ASSEMBLE & DOWNLOAD
-    ══════════════════════════════════════════════════════════════════ */
-    const allChildren = [
-        ...coverSection,
-        ...transmittalSection,
-        ...loiCoverSection,
-        ...loiSection,
-        ...calCoverSection,
-        ...summarySection,
-        ...termPageSection,
-        ...checklistSection,
-        ...monthly1,
-        ...monthly2,
-    ];
-
-    const wordDoc = new Document({
-        numbering: {
-            config: [{
-                reference: 'bullets',
-                levels: [{ level: 0, format: LevelFormat.BULLET, text: '\u2022',
-                    alignment: AlignmentType.LEFT,
-                    style: { paragraph: { indent: { left: 720, hanging: 360 } } } }],
-            }],
-        },
-        sections: [{
-            properties: {
-                page: {
-                    size:   { width: PAGE_W, height: PAGE_H },
-                    margin: { top: MARGIN + 720, right: MARGIN, bottom: MARGIN, left: MARGIN,
-                              header: 360 },
-                },
-            },
-            headers: {
-                default: new Header({ children: letterheadHeader() }),
-            },
-            children: allChildren,
-        }],
-    });
-
-    const blob = await Packer.toBlob(wordDoc);
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href     = url;
-    a.download = (buildCalendarDocumentTitle && buildCalendarDocumentTitle() || 'school-calendar') + '.docx';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 2000);
-}
-
-
 /* ══════════════════════════════════════════════════════════════════════════
    SAVE / BUILD PAYLOAD
 ══════════════════════════════════════════════════════════════════════════ */
@@ -3594,21 +2396,18 @@ function buildCalendarDocumentTitle() {
 function cloneCalendarProfile(profile) {
     return JSON.parse(JSON.stringify(profile || {}));
 }
-function calendarProfileHasSchedule(profile) {
-    // Notes alone do not establish school days. The day total is based on
-    // savedMarks, so only a profile with applied marks counts as initialized.
-    return !!(profile?.savedMarks && typeof profile.savedMarks === 'object' && Object.keys(profile.savedMarks).length > 0);
+function buildUnscheduledCalendarProfile(profile, level) {
+    return {
+        ...cloneCalendarProfile(profile),
+        form: { ...profile.form, f_dept: level, f_opening: '', f_closing: '', f_period_override: '' },
+        marks: {}, savedMarks: {}, remarks: {}, savedRemarks: {}, totalDays: 0,
+    };
 }
-function copyCalendarSchedule(source, target, level, preserveTargetNotes = true) {
+function copyCalendarSchedule(source, target, level) {
     const sourceCopy = cloneCalendarProfile(source);
     const targetCopy = target ? cloneCalendarProfile(target) : cloneCalendarProfile(sourceCopy);
-    ['marks', 'savedMarks', 'legends'].forEach(key => {
+    ['marks', 'savedMarks', 'legends', 'remarks', 'savedRemarks'].forEach(key => {
         if (sourceCopy[key] && typeof sourceCopy[key] === 'object') targetCopy[key] = cloneCalendarProfile(sourceCopy[key]);
-    });
-    ['remarks', 'savedRemarks'].forEach(key => {
-        targetCopy[key] = preserveTargetNotes
-            ? { ...(sourceCopy[key] || {}), ...(targetCopy[key] || {}) }
-            : cloneCalendarProfile(sourceCopy[key] || {});
     });
     targetCopy.totalDays = sourceCopy.totalDays;
     targetCopy.form = {
@@ -3628,7 +2427,7 @@ function buildSingleCalendarPayload() {
         'f_rcvby','f_rcvctrl',
         'f_chk_school','f_chk_address','f_chk_school_id','f_chk_proposed','f_chk_checked_by',
         'f_rd_name','f_rd_pos','f_rd_office','f_sds_name','f_sds_pos','f_sds_office',
-        'f_sds_city','f_attached','f_loi_date','f_loi_salutation','f_loi_greeting',
+        'f_sds_city','f_loi_date','f_loi_salutation','f_loi_greeting',
         'f_loi_to_name','f_loi_to_pos','f_loi_to_org1','f_loi_to_org2','f_loi_to_org3',
         'f_loi_to_org4','f_loi_thru_name','f_loi_thru_pos','f_loi_thru_org1','f_loi_thru_org2',
         'f_loi_p1','f_loi_p2','f_loi_closing','f_loi_complclose',
@@ -3637,6 +2436,7 @@ function buildSingleCalendarPayload() {
     ];
     const formData = {};
     formIds.forEach(id => { const el = document.getElementById(id); if (el) formData[id] = el.value; });
+    formData.f_attached = getTransmittalAttachments().join('\n');
     const thruValues = getTransmittalThruValues();
     formData.f_loi_thru_name = formData.f_loi_thru_name || thruValues.name;
     formData.f_loi_thru_pos = formData.f_loi_thru_pos || thruValues.pos;
@@ -3654,7 +2454,8 @@ function buildSingleCalendarPayload() {
         savedRemarks: { ...savedRemarks },
         legends: cloneCalendarProfile(legends),
         logoDataUrl: logoDataUrl || storedLogo,
-        active_tab: currentActivePage,
+        active_tab: DOC_FLOW_PAGES[docFlowCurrentIndex],
+        unlocked_tab: DOC_FLOW_PAGES[docFlowUnlockedIndex],
         totalDays: computeGrandTotal(),
     };
 }
@@ -3666,8 +2467,9 @@ function buildCalendarSavePayload() {
     });
     calendarPackageCalendars[calendarPackageActiveLevel || current.form.f_dept] = cloneCalendarProfile(current);
     for (const level of calendarPackageLevels) {
-        const profile = calendarPackageCalendars[level] || cloneCalendarProfile(current);
+        const profile = calendarPackageCalendars[level] || buildUnscheduledCalendarProfile(current, level);
         profile.form = { ...(profile.form || {}), ...calendarPackageShared, f_dept: level };
+        if (document.getElementById('calTransmittalAttachments')) profile.form.f_attached = current.form.f_attached;
         calendarPackageCalendars[level] = profile;
     }
     return {
@@ -3677,7 +2479,8 @@ function buildCalendarSavePayload() {
         shared: { ...calendarPackageShared },
         calendars: { ...calendarPackageCalendars },
         logoDataUrl: current.logoDataUrl || '',
-        active_tab: current.active_tab || 'pg-cover',
+        active_tab: current.active_tab,
+        unlocked_tab: current.unlocked_tab,
     };
 }
 
@@ -3719,27 +2522,12 @@ function handleCalendarLevelChange(level) {
     CALENDAR_PACKAGE_SHARED_FIELDS.forEach(id => {
         if (Object.prototype.hasOwnProperty.call(currentForm, id)) calendarPackageShared[id] = currentForm[id];
     });
-    let target = calendarPackageCalendars[next] ? cloneCalendarProfile(calendarPackageCalendars[next]) : null;
-    let scheduleSource = calendarPackageCalendars[calendarPackageActiveLevel];
-    if (!calendarProfileHasSchedule(scheduleSource)) {
-        scheduleSource = calendarPackageLevels
-            .filter(levelName => levelName !== next && levelName !== calendarPackageActiveLevel)
-            .map(levelName => calendarPackageCalendars[levelName])
-            .find(calendarProfileHasSchedule) || scheduleSource;
-    }
-    if (calendarProfileHasSchedule(scheduleSource) && (!target || !calendarProfileHasSchedule(target))) {
-        target = copyCalendarSchedule(scheduleSource, target, next);
-        calendarPackageCalendars[next] = cloneCalendarProfile(target);
-    }
+    const target = calendarPackageCalendars[next]
+        || buildUnscheduledCalendarProfile(calendarPackageCalendars[calendarPackageActiveLevel], next);
     calendarPackageActiveLevel = next;
     suppressCalendarLevelChange = true;
-    if (target) {
-        hydrateSingleCalendarFromPayload({ ...cloneCalendarProfile(target), form: { ...(target.form || {}), ...calendarPackageShared, f_dept: next } });
-    } else {
-        const seed = cloneCalendarProfile(scheduleSource || calendarPackageCalendars[calendarPackageLevels[0]] || buildSingleCalendarPayload());
-        seed.form = { ...(seed.form || {}), ...calendarPackageShared, f_dept: next };
-        hydrateSingleCalendarFromPayload(seed);
-    }
+    calendarPackageApplyTargets = null;
+    hydrateSingleCalendarFromPayload({ ...cloneCalendarProfile(target), form: { ...target.form, ...calendarPackageShared } });
     applyDeptSelection(next);
     syncCalendarCopyTargetControl();
     suppressCalendarLevelChange = false;
@@ -3752,9 +2540,7 @@ function handleCalendarLevelChange(level) {
 function getCalendarCopyTargetLevels() {
     const activeLevel = calendarPackageActiveLevel || v('f_dept');
     const available = calendarPackageLevels.filter(level => level !== activeLevel);
-    return Array.isArray(calendarPackageApplyTargets)
-        ? available.filter(level => calendarPackageApplyTargets.includes(level))
-        : available;
+    return available.filter(level => calendarPackageApplyTargets?.includes(level));
 }
 
 function syncCalendarCopyTargetControl() {
@@ -3822,21 +2608,19 @@ function openCalendarCopyTargetsModal() {
     overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
     overlay.querySelector('.cal-copy-target-apply').addEventListener('click', () => {
         const chosenLevels = levelToggles.filter(input => input.checked).map(input => input.value);
-        calendarPackageApplyTargets = chosenLevels.length === available.length ? null : chosenLevels;
+        calendarPackageApplyTargets = chosenLevels;
         syncCalendarCopyTargetControl();
         close();
-        showToast(calendarPackageApplyTargets === null
-            ? 'Unified calendar selected. Save & Apply will use the same dates for all levels.'
-            : calendarPackageApplyTargets.length
-                ? `Calendar will copy to ${escHtml(calendarPackageApplyTargets.join(', '))} on Save & Apply.`
-            : `Calendar will stay on ${activeLevel} only.`, 'fa-copy');
+        showToast(chosenLevels.length
+            ? `Calendar will copy to ${escHtml(chosenLevels.join(', '))} on Save & Apply.`
+            : `Calendar will stay on ${escHtml(activeLevel)} only.`, 'fa-copy');
     });
 }
 /* Save feedback is shown through temporary toast messages. */
 function _markFormDirty() {}
 function _updateSaveStatus() {}
 
-async function calSaveCalendar() {
+async function calSaveCalendar(nextPage) {
     if (_builderLocked) { showToast('This calendar is locked. Request edit approval first.', 'fa-lock'); return false; }
     const schoolName = v('f_school') || (localStorage.getItem('edu_school_name') || '').trim();
     if (!schoolName) { calShowToast('Please enter the School / Institution Name.', 'error'); return false; }
@@ -3845,10 +2629,15 @@ async function calSaveCalendar() {
     const saveBtn = document.getElementById('calBtnSave');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…'; }
     try {
+        const payload = buildCalendarSavePayload();
+        if (nextPage) {
+            payload.active_tab = nextPage;
+            payload.unlocked_tab = DOC_FLOW_PAGES[Math.max(docFlowUnlockedIndex, getDocFlowIndex(nextPage))];
+        }
         const res = await fetch(CALENDAR_API, {
             method: 'POST', credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ document_id: currentCalendarDocumentId, title: buildCalendarDocumentTitle(), status: 'draft', payload: buildCalendarSavePayload() }),
+            body: JSON.stringify({ document_id: currentCalendarDocumentId, title: buildCalendarDocumentTitle(), status: 'draft', payload }),
         });
         const json = await res.json();
         if (!res.ok || !json.success) throw new Error(json.message || 'Save failed.');
@@ -3980,12 +2769,7 @@ function populateNewCalLevelSelector() {
     if (deptLabel) deptLabel.textContent = offered.length > 1 ? 'Calendar level in this package' : 'School / Grade / Department';
     syncCreateNewButtonState();
 }
-/* Entry point for the "Create New Calendar Document" button. When the
-   school offers multiple levels, syncs the chosen level into the builder's
-   School Info dept field first, so the per-level active-submission guard
-   in openCalendarBuilder() checks the level the user actually picked. */
 function handleCreateNewCalendarClick() {
-    startCalendarPackage(getOfferedLevelLabels(localStorage.getItem('edu_grade') || ''));
     openCalendarBuilder();
 }
 function applyDeptSelection(value) {
@@ -4010,7 +2794,13 @@ function hydrateCalendarFromPayload(payload, documentId = null) {
         calendarPackageActiveLevel = String(payload.active_level || calendarPackageLevels[0] || '');
         calendarPackageShared = payload.shared && typeof payload.shared === 'object' ? { ...payload.shared } : {};
         const active = calendarPackageCalendars[calendarPackageActiveLevel] || calendarPackageCalendars[calendarPackageLevels[0]];
-        if (active) hydrateSingleCalendarFromPayload({ ...active, form: { ...(active.form || {}), ...calendarPackageShared } }, documentId);
+        if (active) {
+            const form = { ...(active.form || {}), ...calendarPackageShared };
+            const startYear = calendarSchoolYearStart(form, payload.school_year || active.school_year);
+            calendarPackageShared.f_sy1 = String(startYear);
+            calendarPackageShared.f_sy2 = String(startYear + 1);
+            hydrateSingleCalendarFromPayload({ ...active, form: { ...form, ...calendarPackageShared } }, documentId);
+        }
         calendarPackageApplyTargets = null;
         syncCalendarCopyTargetControl();
         return;
@@ -4042,17 +2832,21 @@ function hydrateSingleCalendarFromPayload(payload, documentId = null) {
     if (!payload || typeof payload !== 'object') return;
     if (documentId != null && documentId !== '') currentCalendarDocumentId = documentId;
     const form = payload.form && typeof payload.form === 'object' ? payload.form : {};
+    const filedList = document.getElementById('f_attached');
+    if (filedList) filedList.value = form.f_attached || '';
     const officeOnlyFieldIds = new Set(
         Object.entries(SIG_CAL_FIELDS)
             .filter(([role]) => OFFICE_ONLY_ROLES.includes(role))
             .flatMap(([, fieldMap]) => Object.values(fieldMap))
     );
+    setCalendarSchoolYear(calendarSchoolYearStart(form, payload.school_year));
     Object.entries(form).forEach(([id, value]) => {
-        if (officeOnlyFieldIds.has(id)) return;
+        if (id === 'f_sy1' || id === 'f_sy2' || officeOnlyFieldIds.has(id)) return;
         const el = document.getElementById(id);
         if (el) el.value = value ?? '';
     });
-    if (typeof _applyDefaultSignatories === 'function') _applyDefaultSignatories();
+    syncCalendarSchoolIdentity();
+    _applyDefaultSignatories(form);
     applyDeptSelection(form.f_dept);
     const replaceObject = (target, source) => {
         Object.keys(target).forEach(k => delete target[k]);
@@ -4087,15 +2881,13 @@ function hydrateSingleCalendarFromPayload(payload, documentId = null) {
     const payloadLogo = typeof payload.logoDataUrl === 'string' ? payload.logoDataUrl.trim() : '';
     if (payloadLogo) {
         logoDataUrl = payloadLogo;
-        try { localStorage.setItem('edu_school_logo', payloadLogo); } catch (_) {}
-    } else if (!logoDataUrl) {
-        const savedLogo = localStorage.getItem('edu_school_logo') || '';
-        if (savedLogo) { logoDataUrl = savedLogo; }
+    } else {
+        logoDataUrl = localStorage.getItem('edu_school_logo') || '';
     }
     applyCalendarLogo(logoDataUrl);
+    const uploadsReady = loadSupportingUploads();
     buildCpModes(); buildCpGrid(); liveUpdate();
-    Promise.all([loadCalendarChecklistItems(), loadSupportingUploads(true)]).then(() => { renderChecklistFormFields(); liveUpdate(); });
-    if (payload.active_tab) _switchPageBase(payload.active_tab);
+    Promise.all([loadCalendarChecklistItems(), uploadsReady]).then(() => { renderChecklistFormFields(); liveUpdate(); });
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -4186,9 +2978,7 @@ async function openCalendarBuilder(documentId = null) {
     if (!documentId) {
         /* One package covers all registered levels; don't allow an overlapping
            package while any one of those levels is already under review. */
-        const offeredLevels = calendarPackageMode
-            ? calendarPackageLevels
-            : getOfferedLevelLabels(localStorage.getItem('edu_grade') || '');
+        const offeredLevels = getOfferedLevelLabels(localStorage.getItem('edu_grade') || '');
         const currentDept = offeredLevels[0] || _currentDeptLabel();
         const activeDoc = offeredLevels.length
             ? offeredLevels.map(level => getActiveSubmissionDoc(level)).find(Boolean)
@@ -4205,16 +2995,27 @@ async function openCalendarBuilder(documentId = null) {
         }
 
         currentCalendarDocumentId = null;
-        if (calendarPackageMode) {
-            calendarPackageCalendars = {};
-            [marks, savedMarks, remarks, savedRemarks].forEach(state => Object.keys(state).forEach(key => delete state[key]));
-        }
+        document.querySelectorAll('#formPanel input:not([type="file"]), #formPanel textarea').forEach(field => {
+            field.value = field.defaultValue;
+        });
+        document.getElementById('f_period_override').value = '';
+        [marks, savedMarks, remarks, savedRemarks, legends].forEach(state => {
+            Object.keys(state).forEach(key => delete state[key]);
+        });
+        Object.entries(DEFAULT_LEGENDS).forEach(([key, legend]) => { legends[key] = { ...legend }; });
+        logoDataUrl = localStorage.getItem('edu_school_logo') || '';
+        applyCalendarLogo(logoDataUrl);
         resetDocFlowNavigation();
         _switchPageBase('pg-cover');
         unlockBuilder();
+        setCalendarSchoolYear();
+        initSidebarProfile();
+        _applyDefaultSignatories();
+        startCalendarPackage(offeredLevels);
         lockDeptField();
         hideReturnedBanner();
         loadSupportingUploads().then(renderChecklistFormFields);
+        loadCalendarLegends(true).then(() => { buildCpModes(); buildCpGrid(); liveUpdate(); });
         /* Re-paint the cover page / preview now that f_dept may have just been
            changed by applyDeptSelection() above. liveUpdate() is what actually
            renders the dept/level text — without this call here, if the builder
@@ -4231,6 +3032,7 @@ async function openCalendarBuilder(documentId = null) {
         return;
     }
 
+    let savedActiveTab = 'pg-cover';
     try {
         const res = await fetch(`${CALENDAR_API}?document_id=${encodeURIComponent(documentId)}&include_payload=1`, { credentials: 'include' });
         const payload = await res.json();
@@ -4239,10 +3041,13 @@ async function openCalendarBuilder(documentId = null) {
         const hydratePayload = (documentData.payload && typeof documentData.payload === 'object')
             ? { ...documentData.payload } : {};
         if (!hydratePayload.active_tab && documentData.active_tab) hydratePayload.active_tab = documentData.active_tab;
+        hydratePayload.school_year = documentData.school_year || hydratePayload.school_year;
+        savedActiveTab = hydratePayload.active_tab || 'pg-cover';
         currentCalendarDocumentId = documentData.id || null;
+        await loadSignatories();
         hydrateCalendarFromPayload(hydratePayload);
         /* Restore doc-flow position */
-        restoreDocFlowFromActiveTab(hydratePayload.active_tab || 'pg-cover');
+        restoreDocFlowFromActiveTab(savedActiveTab, hydratePayload.unlocked_tab);
     } catch (err) {
         showToast(err.message || 'Could not load saved document.', 'fa-triangle-exclamation');
     }
@@ -4257,7 +3062,7 @@ async function openCalendarBuilder(documentId = null) {
         if (editApproved) {
             /* SDO approved an edit request — unlock the builder and show the edit banner */
             docFlowUnlockedIndex = DOC_FLOW_PAGES.length - 1;
-            docFlowCurrentIndex = Math.max(0, getDocFlowIndex(hydratePayload.active_tab || 'pg-cover'));
+            docFlowCurrentIndex = Math.max(0, getDocFlowIndex(savedActiveTab));
             syncDocFlowNavLocks();
             unlockBuilder(); lockDeptField(); hideReturnedBanner();
             _showEditApprovedBanner();
@@ -4765,46 +3570,7 @@ async function deleteCalendarDocument(documentId) {
 /* ══════════════════════════════════════════════════════════════════════════
    HELP / TOUR (from enhanced)
 ══════════════════════════════════════════════════════════════════════════ */
-const TOUR_STEPS = [
-    { title:'Welcome to the Calendar Builder!', body:'This tool helps you create and submit your official school calendar for DepEd. Let\'s walk you through the main features.', anchor:null, icon:'fa-graduation-cap' },
-    { title:'Step 1 — School Information', body:'Start by filling in your school name, ID, and government recognition number. You can also upload your school logo.', anchor:'#f_school', icon:'fa-school' },
-    { title:'Step 2 — Letters', body:'Complete the Transmittal Letter and Letter of Intent tabs with official addresses, signatories, and body text.', anchor:null, icon:'fa-envelope' },
-    { title:'Step 3 — Calendar Picker', body:'Click "Calendar Picker" to mark holidays (✕), school activities (□), and exams (△). You can apply marks to a date range.', anchor:null, icon:'fa-calendar-plus' },
-    { title:'Step 4 — Check Your Totals', body:'Go to the Summary tab to see the monthly school-day counts. The total must be between 200 and 220 days.', anchor:null, icon:'fa-table-list' },
-    { title:'Step 5 — Save & Submit', body:'Use Save & Continue to save your progress and move through the document pages. When all required pages are ready, choose Final Submit in the left Actions panel. Once submitted, the calendar is locked.', anchor:'#calBtnSave', icon:'fa-paper-plane' },
-    { title:'Export Anytime', body:'Use Export PDF to save or print your calendar, or download a JSON backup of its data.', anchor:null, icon:'fa-download' },
-];
-let tourStep = 0;
-function openHelp() { tourStep = 0; renderTourOverlay(); }
-function renderTourOverlay() {
-    let overlay = document.getElementById('calTourOverlay');
-    if (!overlay) {
-        overlay = document.createElement('div');
-        overlay.id = 'calTourOverlay'; overlay.className = 'cal-tour-overlay';
-        overlay.onclick = (e) => { if (e.target === overlay) closeTour(); };
-        document.body.appendChild(overlay);
-    }
-    const step  = TOUR_STEPS[tourStep];
-    const total = TOUR_STEPS.length;
-    const isLast = tourStep === total - 1;
-    overlay.innerHTML = `
-        <div class="cal-tour-modal">
-            <div class="ctm-close" onclick="closeTour()"><i class="fa-solid fa-xmark"></i></div>
-            <div class="ctm-icon-wrap"><i class="fa-solid ${step.icon} ctm-icon"></i></div>
-            <div class="ctm-step-pills">${TOUR_STEPS.map((_,i)=>`<span class="ctm-pip ${i===tourStep?'ctm-pip-active':i<tourStep?'ctm-pip-done':''}"></span>`).join('')}</div>
-            <h3 class="ctm-title">${step.title}</h3>
-            <p class="ctm-body">${step.body}</p>
-            <div class="ctm-footer">
-                <button class="ctm-btn ctm-btn-ghost" ${tourStep===0?'onclick="closeTour()"':'onclick="tourPrev()"'}>${tourStep===0?'Skip Tour':'<i class="fa-solid fa-arrow-left"></i> Back'}</button>
-                <span class="ctm-counter">${tourStep+1} / ${total}</span>
-                <button class="ctm-btn ctm-btn-primary" onclick="${isLast?'closeTour()':'tourNext()'}">${isLast?'<i class="fa-solid fa-check"></i> Got it!':'Next <i class="fa-solid fa-arrow-right"></i>'}</button>
-            </div>
-        </div>`;
-    overlay.style.display = 'flex';
-}
-function tourNext() { if (tourStep < TOUR_STEPS.length - 1) { tourStep++; renderTourOverlay(); } else closeTour(); }
-function tourPrev() { if (tourStep > 0) { tourStep--; renderTourOverlay(); } }
-function closeTour() { const overlay = document.getElementById('calTourOverlay'); if (overlay) overlay.style.display = 'none'; localStorage.setItem('edu_cal_tour_seen','1'); }
+function openHelp() { window.openBuilderTutorial('calendar'); }
 
 function injectSubmitFinalButton() {
     const actionRail = document.querySelector('#docSideNav');
@@ -4819,12 +3585,23 @@ function injectSubmitFinalButton() {
 /* ══════════════════════════════════════════════════════════════════════════
    SIDEBAR / PROFILE INIT
 ══════════════════════════════════════════════════════════════════════════ */
+function syncCalendarSchoolIdentity() {
+    const profileFields = {
+        f_school: 'edu_school_name', f_chk_school: 'edu_school_name',
+        f_sid: 'edu_school_id_no', f_chk_school_id: 'edu_school_id_no',
+        f_chk_address: 'edu_school_address',
+    };
+    Object.entries(profileFields).forEach(([id, key]) => {
+        const field = document.getElementById(id);
+        if (field) field.value = (localStorage.getItem(key) || '').trim();
+    });
+}
+
 function initSidebarProfile() {
     const fullName       = localStorage.getItem('edu_full_name')       || 'Portal User';
     const role           = localStorage.getItem('edu_role')            || 'teacher';
     const profilePicture = localStorage.getItem('edu_profile_picture') || '';
     const schoolName     = localStorage.getItem('edu_school_name')     || '—';
-    const schoolIdNo     = localStorage.getItem('edu_school_id_no')    || '';
     const schoolLevel    = localStorage.getItem('edu_grade')           || '';
     const district       = localStorage.getItem('edu_district_name')   || '—';
     const schoolAddress  = localStorage.getItem('edu_school_address')  || '';
@@ -4844,16 +3621,7 @@ function initSidebarProfile() {
     if (roleEl)     roleEl.textContent     = role;
     if (schoolEl)   schoolEl.textContent   = schoolName;
     if (districtEl) districtEl.textContent = sidebarLine;
-    const schoolInput = document.getElementById('f_school');
-    if (schoolInput && !schoolInput.value.trim() && schoolName !== '—') schoolInput.value = schoolName;
-    const chkSchoolInput = document.getElementById('f_chk_school');
-    if (chkSchoolInput && !chkSchoolInput.value.trim() && schoolName !== '—') chkSchoolInput.value = schoolName;
-    const schoolIdInput = document.getElementById('f_sid');
-    if (schoolIdInput && !schoolIdInput.value.trim() && schoolIdNo) schoolIdInput.value = schoolIdNo;
-    const chkSchoolIdInput = document.getElementById('f_chk_school_id');
-    if (chkSchoolIdInput && !chkSchoolIdInput.value.trim() && schoolIdNo) chkSchoolIdInput.value = schoolIdNo;
-    const chkAddressInput = document.getElementById('f_chk_address');
-    if (chkAddressInput && !chkAddressInput.value.trim() && schoolAddress) chkAddressInput.value = schoolAddress;
+    syncCalendarSchoolIdentity();
 
     const level = schoolLevel.toLowerCase();
     let principalName = '';
@@ -4893,18 +3661,7 @@ function initSidebarProfile() {
         const savedLogo = localStorage.getItem('edu_school_logo') || '';
         if (savedLogo) { logoDataUrl = savedLogo; applyCalendarLogo(logoDataUrl); }
     }
-    // Set school-year defaults dynamically so the form never needs manual
-    // updates each school year. Philippine SY starts in June, so:
-    //   Jun–Dec → the new SY just began (currentYear to currentYear+1)
-    //   Jan–May → the running SY started last June (currentYear-1 to currentYear)
-    const sy1Input = document.getElementById('f_sy1');
-    const sy2Input = document.getElementById('f_sy2');
-    if (sy1Input && !sy1Input.value.trim()) {
-        const now      = new Date();
-        const syStart  = now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1;
-        sy1Input.value = String(syStart);
-        if (sy2Input && !sy2Input.value.trim()) sy2Input.value = String(syStart + 1);
-    }
+    if (!v('f_sy1')) setCalendarSchoolYear();
     liveUpdate();
 }
 async function loadDashboard() {
@@ -5009,23 +3766,6 @@ document.addEventListener('DOMContentLoaded', () => {
     /* Load saved signatories early so the transmittal/LOI preview can
        populate from the database immediately, even before the user opens
        the signatory picker. */
-    setTimeout(() => {
-        const sdsFieldMap = [
-            ['f_sds_name', 'full_name'],
-            ['f_sds_pos', 'position_title'],
-            ['f_sds_office', 'office'],
-            ['f_sds_city', 'city'],
-        ];
-        const rows = _signatories?.sds || [];
-        const sds = rows.find(s => String(s.is_default) === '1') || rows[0] || null;
-        if (sds) {
-            sdsFieldMap.forEach(([id, key]) => {
-                const el = document.getElementById(id);
-                if (el) el.value = sds[key] || '';
-            });
-            if (typeof liveUpdate === 'function') liveUpdate();
-        }
-    }, 300);
     loadSignatories().finally(() => {
         if (typeof liveUpdate === 'function') liveUpdate();
     });
@@ -5132,17 +3872,19 @@ function _applyServerLegendEntry(key, entry, isDefault) {
 }
 
 async function loadCalendarChecklistItems(force = false) {
-    if (_checklistItemsLoaded && !force) return;
+    if (_checklistItemsLoaded && !force) return true;
     try {
         const res  = await fetch(`${API_BASE}/school-portal-calendar.php?action=get_supporting_documents`, { credentials: 'include' });
         const json = await res.json();
-        if (!json.success) return;
+        if (!json.success) return false;
         CALENDAR_CHECKLIST_ITEMS = (json.data && json.data.items) || [];
         _checklistItemsLoaded = true;
         renderChecklistFormFields();
         liveUpdate();
+        return true;
     } catch (e) {
         console.warn('Could not load calendar checklist items:', e);
+        return false;
     }
 }
 
@@ -5151,22 +3893,26 @@ async function loadCalendarChecklistItems(force = false) {
    document id changes (new doc, switching documents, etc.); clears the
    local cache entirely when there's no open document (currentCalendarDocumentId
    is null), e.g. right after starting a brand new calendar. */
-async function loadSupportingUploads(force = false) {
-    if (!currentCalendarDocumentId) {
+async function loadSupportingUploads() {
+    const documentId = currentCalendarDocumentId;
+    if (_uploadsLoadedForDocId !== documentId) {
         Object.keys(chkUploads).forEach(k => delete chkUploads[k]);
         _uploadsLoadedForDocId = null;
-        return;
     }
-    if (_uploadsLoadedForDocId === currentCalendarDocumentId && !force) return;
+    if (!documentId || _uploadsLoadedForDocId === documentId) return true;
+    const revision = supportingUploadsRevision;
     try {
-        const res = await fetch(`${API_BASE}/school-portal-calendar.php?action=get_supporting_uploads&calendar_document_id=${encodeURIComponent(currentCalendarDocumentId)}`, { credentials: 'include' });
+        const res = await fetch(`${API_BASE}/school-portal-calendar.php?action=get_supporting_uploads&calendar_document_id=${encodeURIComponent(documentId)}`, { credentials: 'include' });
         const json = await res.json();
-        if (!json.success) return;
+        if (!json.success || currentCalendarDocumentId !== documentId) return false;
+        if (revision !== supportingUploadsRevision) return _uploadsLoadedForDocId === documentId;
         Object.keys(chkUploads).forEach(k => delete chkUploads[k]);
         ((json.data && json.data.items) || []).forEach(row => { chkUploads[row.slug] = row; });
-        _uploadsLoadedForDocId = currentCalendarDocumentId;
+        _uploadsLoadedForDocId = documentId;
+        return true;
     } catch (e) {
         console.warn('Could not load supporting document uploads:', e);
+        return false;
     }
 }
 
@@ -5210,9 +3956,10 @@ async function uploadSupportingDocument(slug, file) {
         }
     }
 
+    const documentId = currentCalendarDocumentId;
     const formData = new FormData();
     formData.append('action', 'upload_supporting_document');
-    formData.append('calendar_document_id', currentCalendarDocumentId);
+    formData.append('calendar_document_id', documentId);
     formData.append('slug', slug);
     formData.append('file', file);
 
@@ -5220,13 +3967,16 @@ async function uploadSupportingDocument(slug, file) {
         const res  = await fetch(CALENDAR_API, { method: 'POST', credentials: 'include', body: formData });
         const json = await res.json();
         if (!json.success) throw new Error(json.message || 'Upload failed.');
+        if (currentCalendarDocumentId !== documentId) return;
+        supportingUploadsRevision++;
+        if (_uploadsLoadedForDocId !== documentId) await loadSupportingUploads();
+        if (currentCalendarDocumentId !== documentId) return;
         chkUploads[slug] = {
             slug,
             original_filename: json.data.original_filename,
             file_size: json.data.file_size,
             uploaded_at: json.data.uploaded_at,
         };
-        _uploadsLoadedForDocId = currentCalendarDocumentId;
         renderChecklistFormFields();
         liveUpdate();
         showToast('Document uploaded.', 'fa-file-circle-check');
@@ -5236,16 +3986,19 @@ async function uploadSupportingDocument(slug, file) {
 }
 
 async function removeSupportingUpload(slug) {
-    if (!currentCalendarDocumentId || !chkUploads[slug]) return;
+    const documentId = currentCalendarDocumentId;
+    if (!documentId || !chkUploads[slug]) return;
     if (!confirm('Remove this uploaded document?')) return;
     try {
         const res = await fetch(CALENDAR_API, {
             method: 'POST', credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'delete_supporting_upload', calendar_document_id: currentCalendarDocumentId, slug }),
+            body: JSON.stringify({ action: 'delete_supporting_upload', calendar_document_id: documentId, slug }),
         });
         const json = await res.json();
         if (!json.success) throw new Error(json.message || 'Could not remove file.');
+        if (currentCalendarDocumentId !== documentId) return;
+        supportingUploadsRevision++;
         delete chkUploads[slug];
         renderChecklistFormFields();
         liveUpdate();
@@ -5335,6 +4088,7 @@ async function loadCalendarLegends(force = false) {
         const json = await res.json();
         if (!json.success) return;
         const data = json.data || {};
+        _legendIdByKey = {};
         (data.defaults || []).forEach(entry => _applyServerLegendEntry(entry.key, entry, true));
         (data.custom   || []).forEach(entry => _applyServerLegendEntry(entry.key, entry, false));
         _legendsLoaded = true;
@@ -5394,34 +4148,21 @@ async function loadSignatories(force = false) {
         if (json.success) {
             _signatories = json.data?.grouped || {};
             _sigsLoaded  = true;
-            // Auto-apply defaults when first loaded (only fill empty fields)
             _applyDefaultSignatories();
-            // Explicitly re-sync the visible preview fields from whatever we just loaded.
-            const sdsRows = _signatories.sds || [];
-            const sds = sdsRows.find(s => String(s.is_default) === '1') || sdsRows[0] || null;
-            if (sds) {
-                ['f_sds_name','f_sds_pos','f_sds_office','f_sds_city'].forEach(id => {
-                    const el = document.getElementById(id);
-                    if (!el) return;
-                    const val = id === 'f_sds_name' ? sds.full_name : id === 'f_sds_pos' ? sds.position_title : id === 'f_sds_office' ? sds.office : sds.city;
-                    if (el.value.trim() === '' || el.readOnly) {
-                        el.value = val || '';
-                    }
-                });
-                if (typeof liveUpdate === 'function') liveUpdate();
-            }
         }
     } catch (e) {
         console.warn('Could not load signatories:', e);
     }
 }
 
-function _applyDefaultSignatories() {
+function _applyDefaultSignatories(savedForm = null) {
     Object.entries(SIG_CAL_FIELDS).forEach(([role, fieldMap]) => {
         const rows = _signatories[role] || [];
-        const defaults = rows.filter(s => String(s.is_default) === '1');
-        const source = defaults[0] || rows[0] || null;
         const isOfficeOnly = OFFICE_ONLY_ROLES.includes(role);
+        const selected = isOfficeOnly && rows.find(row => Object.entries(fieldMap).every(([key, id]) =>
+            String(row[key] ?? '').trim() === String(savedForm ? savedForm[id] ?? '' : v(id)).trim()
+        ));
+        const source = selected || rows.find(row => String(row.is_default) === '1') || rows[0];
         if (!source) {
             // No saved signatory exists for this role yet. Office-only fields
             // should stay blank rather than showing stale placeholder text.

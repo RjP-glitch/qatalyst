@@ -4291,10 +4291,18 @@ body {
     border-bottom: 1px solid #e2e8f0;
     margin-bottom: 6px;
 }
-.cal-step-progress-inner { display: flex; align-items: flex-start; width: 100%; }
+.cal-step-progress-inner {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    align-items: start;
+}
 .cal-progress-item {
-    flex: 1 1 0;
     min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -4318,7 +4326,7 @@ body {
     font-size: 9px;
     line-height: 1.15;
     color: #94a3b8;
-    white-space: nowrap;
+    text-align: center;
 }
 .cal-progress-item.active .cal-progress-dot {
     background: #2456a4;
@@ -4328,14 +4336,6 @@ body {
 .cal-progress-item.active .cal-progress-label { color: #2456a4; font-weight: 700; }
 .cal-progress-item.done .cal-progress-dot { background: #16a34a; color: #fff; }
 .cal-progress-item.done .cal-progress-label { color: #16a34a; }
-.cal-progress-connector {
-    flex: 1 1 auto;
-    min-width: 4px;
-    height: 2px;
-    margin: 12px 1px 0;
-    background: #e2e8f0;
-}
-.cal-progress-connector.done { background: #86efac; }
 .cal-nav-actions { display: flex; flex-direction: column; gap: 3px; }
 .cal-final-submit-btn {
     margin-top: 7px;
@@ -4458,12 +4458,6 @@ body {
     60%  { box-shadow:0 0 0 8px #22c55e00; }
     100% { box-shadow:0 0 0 0 #22c55e00; }
 }
-.dsn-save-toast { display:flex; align-items:center; gap:7px; padding:7px 12px; border-radius:8px; font-size:11.5px; font-weight:600; font-family:var(--font,sans-serif); margin:6px 0 2px; opacity:0; transform:translateY(4px); transition:opacity 0.22s ease,transform 0.22s ease; pointer-events:none; }
-.dsn-save-toast.visible { opacity:1; transform:translateY(0); }
-.dsn-save-toast.toast-saving { background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; }
-.dsn-save-toast.toast-done { background:#f0fdf4; color:#15803d; border:1px solid #86efac; }
-.dsn-save-toast.toast-error { background:#fef2f2; color:#b91c1c; border:1px solid #fca5a5; }
-.dsn-save-toast i { font-size:13px; flex-shrink:0; }
 
 /* ── LOCKED NAV BUTTONS ── */
 .dsn-btn.dsn-locked { position:relative; opacity:0.52; cursor:not-allowed !important; pointer-events:auto; }

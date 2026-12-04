@@ -26,7 +26,8 @@ function check(bool $ok, string $label): void {
 }
 function request(string $path, string $method = 'GET', ?array $body = null, string $cookies = '', array $extraHeaders = [], ?string $rawBody = null, bool $rawResponse = false): array {
     global $base;
-    $headers = ['Content-Type: application/json', 'Cookie: ' . $cookies, ...$extraHeaders];
+    $headers = ['Cookie: ' . $cookies, ...$extraHeaders];
+    if (!preg_grep('/^Content-Type:/i', $extraHeaders)) $headers[] = 'Content-Type: application/json';
     $context = stream_context_create(['http' => [
         'method' => $method, 'header' => implode("\r\n", $headers),
         'content' => $rawBody ?? ($body === null ? '' : json_encode($body)), 'ignore_errors' => true, 'timeout' => 20,
@@ -553,6 +554,46 @@ PHP);
     $draftTuitionId = (int)$testDb->lastInsertId();
     expectStatus(request('school-portal-tuition.php', 'POST', ['action' => 'delete', 'id' => $draftTuitionId], $private), 200, 'An unsubmitted tuition draft can still be deleted');
 
+    $testDb->prepare("UPDATE school_submissions SET school_year = '2097-2098' WHERE id = ?")->execute([$permitId]);
+    $permitEdit = ['batch_id' => 'legacy-' . $permitId, 'school_year' => '2097-2098', 'permit_meta' => json_encode([
+        'school_name' => 'Public Renamed', 'app_type' => 'recognition', 'gov_authority' => 'Corrected reference',
+    ])];
+    $permitEditRoute = 'school-portal-permit.php?action=edit';
+    $formHeaders = ['Content-Type: application/x-www-form-urlencoded'];
+    expectStatus(request($permitEditRoute, 'POST', null, $public, $formHeaders, http_build_query($permitEdit)), 403, 'A pending permit cannot be edited');
+    expectStatus(request('school-portal-submissions.php?action=delete', 'POST', ['id' => $permitId], $public), 403, 'A pending permit cannot be deleted from My Submissions');
+
+    $boundary = 'permit-fixture-' . bin2hex(random_bytes(8));
+    $draftId = 'cc8b190b-6ba0-4989-970e-d3a335fc1151';
+    $draft = json_encode([
+        'fields' => ['w-course' => 'Elementary', 'w-school-year' => '2097-2098'],
+        'revision' => 'first-revision', 'step' => 3, 'mode' => 'single',
+        'records' => [], 'combinedRequirements' => [],
+    ]);
+    $draftUpload = "--{$boundary}\r\nContent-Disposition: form-data; name=\"draft_id\"\r\n\r\n{$draftId}\r\n"
+        . "--{$boundary}\r\nContent-Disposition: form-data; name=\"draft\"\r\n\r\n{$draft}\r\n"
+        . "--{$boundary}\r\nContent-Disposition: form-data; name=\"file_keys\"\r\n\r\n[\"combined\"]\r\n"
+        . "--{$boundary}\r\nContent-Disposition: form-data; name=\"files[]\"; filename=\"permit.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n%%EOF\r\n"
+        . "--{$boundary}--\r\n";
+    $multipartHeaders = ['Content-Type: multipart/form-data; boundary=' . $boundary];
+    expectStatus(request('school-portal-permit.php?action=save_draft', 'POST', null, $public, $multipartHeaders, $draftUpload), 200, 'A permit draft saves its attachment before submission');
+    $permitDraftList = request('school-portal-permit.php', 'GET', null, $public);
+    expectStatus($permitDraftList, 200, 'Permit list includes saved drafts');
+    $savedDraft = $permitDraftList['json']['data']['drafts'][0] ?? [];
+    check(($savedDraft['id'] ?? '') === $draftId && ($savedDraft['step'] ?? 0) === 3, 'The saved permit draft retains its step and identity');
+    $draftFileRoute = 'school-portal-permit.php?action=draft_file&id=' . $draftId . '&key=combined&revision=first-revision';
+    $draftFile = request($draftFileRoute, 'GET', null, $public, [], null, true);
+    check($draftFile['status'] === 200 && str_starts_with($draftFile['raw'], '%PDF-1.4'), 'The owner can reopen the saved attachment');
+    expectStatus(request($draftFileRoute, 'GET', null, $private), 404, 'Other school accounts cannot load the draft attachment');
+    expectStatus(request('school-portal-permit.php?action=delete_draft', 'POST', ['id' => $draftId], $public), 200, 'A school can delete an unsubmitted draft');
+    $permitUpload = "--{$boundary}\r\nContent-Disposition: form-data; name=\"school_year\"\r\n\r\n2097 – 2098\r\n"
+        . "--{$boundary}\r\nContent-Disposition: form-data; name=\"permit_meta\"\r\n\r\n{\"school_name\":\"Public Renamed\",\"app_type\":\"new_course\"}\r\n"
+        . "--{$boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"permit.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n%%EOF\r\n"
+        . "--{$boundary}--\r\n";
+    expectStatus(request('school-portal-permit.php?action=upload', 'POST', null, $public, [
+        'Content-Type: multipart/form-data; boundary=' . $boundary,
+    ], $permitUpload), 409, 'A second permit type in the same school year is blocked');
+
     expectStatus(request('documents-submitted.php?action=update', 'POST', ['id' => $permitId, 'status' => 'Returned for Correction', 'remarks' => 'Please correct the checklist.'], $sdo), 200, 'SDO can return a permit with a reason');
     foreach (['school-portal-permit.php?action=delete_file', 'school-portal-submissions.php?action=delete', 'school-portal-delete.php'] as $path) {
         expectStatus(request($path, 'POST', ['id' => $permitId], $public), 403, 'Returned permit file is protected by ' . $path);
@@ -560,6 +601,10 @@ PHP);
     expectStatus(request('school-portal-permit.php?action=delete', 'POST', ['batch_id' => 'legacy-' . $permitId], $public), 403, 'A returned permit application cannot be deleted');
     $file = request($portalDownload, 'GET', null, $public, [], null, true);
     check($file['status'] === 200 && $file['raw'] === 'Synthetic permit fixture', 'The returned permit file remains available after deletion requests');
+    $differentYear = array_replace($permitEdit, ['school_year' => '2098-2099']);
+    expectStatus(request($permitEditRoute, 'POST', null, $public, $formHeaders, http_build_query($differentYear)), 422, 'A returned permit cannot change school year');
+    expectStatus(request($permitEditRoute, 'POST', null, $public, $formHeaders, http_build_query($permitEdit)), 200, 'The school can correct and resubmit a returned permit');
+    check(scalar('SELECT status FROM school_submissions WHERE id = ?', [$permitId]) === 'pending', 'Resubmission closes the permit for further edits');
 
     $workflowApi = 'documents-submitted.php';
     $batchId = 'fixture-indorsement-batch';

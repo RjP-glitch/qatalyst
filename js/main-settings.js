@@ -167,7 +167,6 @@ function navigate(sectionName) {
 		importfile: 'import-excell.html',
 		speakers: 'speaker-roster.html',
 		certificates: 'certificate.html',
-		certificatesplitter: 'certificates-splitter.html',
 		checklist: 'checklist.html',
 		documentssubmittedall: 'documents-submitted-all.html',
 		settings: 'main-settings.html',

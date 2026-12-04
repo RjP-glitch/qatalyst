@@ -248,13 +248,12 @@ const ADS = (() => {
         }, batchRecords[0]);
     }
 
-    function renderPermitChecklist(checklist) {
-        if (!checklist || typeof checklist !== 'object' || Array.isArray(checklist)) {
-            return '<div class="ads-permit-checklist-empty">No checklist data saved.</div>';
-        }
-
-        const entries = Object.entries(checklist);
-        if (!entries.length) return '<div class="ads-permit-checklist-empty">No checklist data saved.</div>';
+    function renderPermitChecklist(checklist, notApplicableRecords) {
+        const entries = checklist && typeof checklist === 'object' && !Array.isArray(checklist) ? Object.entries(checklist) : [];
+        const excluded = notApplicableRecords && typeof notApplicableRecords === 'object' && !Array.isArray(notApplicableRecords)
+            ? Object.entries(notApplicableRecords).filter(([key, label]) => typeof label === 'string' && !Object.hasOwn(checklist || {}, key))
+            : [];
+        if (!entries.length && !excluded.length) return '<div class="ads-permit-checklist-empty">No checklist data saved.</div>';
 
         const items = entries
             .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
@@ -263,13 +262,20 @@ const ADS = (() => {
                 const done = !!value;
                 return `
                     <div class="ads-permit-check-item ${done ? 'is-done' : 'is-pending'}">
-                        <i class="fa-solid ${done ? 'fa-circle-check' : 'fa-circle'}"></i>
+                        <i class="fa-solid ${done ? 'fa-circle-check' : 'fa-circle'}" aria-hidden="true"></i>
                         <span>${esc(label)}</span>
+                        <span class="ads-permit-check-state">${done ? 'Reported ready' : 'Missing'}</span>
                     </div>
                 `;
             }).join('');
 
-        return `<div class="ads-permit-checklist">${items}</div>`;
+        const excludedItems = excluded.map(([, label]) => `
+            <div class="ads-permit-check-item is-not-applicable">
+                <i class="fa-solid fa-minus" aria-hidden="true"></i>
+                <span>${esc(label)}</span>
+                <span class="ads-permit-check-state">Not applicable</span>
+            </div>`).join('');
+        return `<div class="ads-permit-checklist">${items}${excludedItems}</div>`;
     }
 
     async function checkAuthentication() {
@@ -1223,7 +1229,7 @@ const ADS = (() => {
                 <div class="dsd-field-row"><div class="dsd-field-label">Curriculum Year(s)</div><div class="dsd-field-value">${esc(permitMeta?.curriculum_year || '—')}</div></div>
                 <div class="dsd-field-row"><div class="dsd-field-label">Gov. Authority</div><div class="dsd-field-value">${esc(permitMeta?.gov_authority || '—')}</div></div>
                 <div class="dsd-field-row"><div class="dsd-field-label">Checklist</div><div class="dsd-field-value">${permitChecklistTotal ? `<strong>${permitChecklistReady}/${permitChecklistTotal}</strong> ready` : 'No checklist data'}</div></div>
-                <div class="dsd-field-row ads-permit-checklist-row"><div class="dsd-field-label">Checklist Items</div><div class="dsd-field-value">${renderPermitChecklist(permitChecklist)}</div></div>
+                <div class="dsd-field-row ads-permit-checklist-row"><div class="dsd-field-label">Checklist Items</div><div class="dsd-field-value">${renderPermitChecklist(permitChecklist, permitMeta?.not_applicable_records)}</div></div>
             </div>
         ` : '';
 
@@ -1299,8 +1305,13 @@ const ADS = (() => {
             const url = submissionFileUrl(record.file_path);
             const name = record.file_name || (url && new URL(url).pathname.split('/').pop()) || typeLabel(record);
             const status = statusMeta(record.status);
+            const permitMeta = record.type === 'permit' ? getPermitMeta(record) : null;
+            const requirement = (typeof permitMeta?.file_label === 'string' && permitMeta.file_label.trim())
+                || ((permitMeta?.combined_upload ?? (permitMeta?.submission_mode === 'single' && Array.isArray(permitMeta.conditional_requirement_ids))) ? 'Combined File' : '');
             const label = `<i class="fa-solid fa-file-lines" aria-hidden="true"></i>
-                <span class="ads-submission-file-name" title="${esc(name)}">${esc(name)}</span>
+                <span class="ads-submission-file-name" title="${esc(name)}">
+                    ${requirement ? `<strong class="ads-permit-file-requirement">${esc(requirement)}</strong>` : ''}${esc(name)}
+                </span>
                 ${isBatch ? `<span class="ds-status-badge ${status.cls}"><i class="fa-solid ${status.icon}" aria-hidden="true"></i>${esc(record.status || 'Pending')}</span>` : ''}`;
             const newTabIcon = '<i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>';
             const title = `title="${esc(name)} (opens in a new tab)"`;
@@ -1544,14 +1555,15 @@ const ADS = (() => {
             ? catalogResult.value.items || [] : [];
         const checklistUploads = uploadsResult.status === 'fulfilled' ? uploadsResult.value : [];
 
-        if (documentResult.status === 'fulfilled') {
-            return _buildAdminCalendarPreview(documentResult.value, checklistItems, checklistUploads);
-        }
-
         const record = allRecords.find(entry => Number(entry.id) === Number(id));
+        if (documentResult.status === 'fulfilled') {
+            const payload = documentResult.value;
+            return _buildAdminCalendarPreview({ ...payload, school_year: record?.school_year || payload.school_year }, checklistItems, checklistUploads);
+        }
         if (!record) throw documentResult.reason;
         const [syStart, syEnd] = String(record.school_year || '').split(/\s*[-–—]\s*/);
         const summary = {
+            school_year: record.school_year,
             form: {
                 f_school: record.school_name || record.title || '',
                 f_dept: record.cal_level || '',
@@ -2823,8 +2835,14 @@ const ADS = (() => {
             const levels = Array.isArray(payload.levels) ? payload.levels : Object.keys(payload.calendars);
             return `<div class="ads-calendar-package-preview">${levels.map(level => {
                 const calendar = payload.calendars[level];
+                if (!calendar) return '';
                 const safeLevel = String(level).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-                return calendar ? `<section class="ads-calendar-package-level"><h3>${safeLevel}</h3>${_buildAdminCalendarPreview(calendar, checklistItems, checklistUploads)}</section>` : '';
+                const levelPayload = {
+                    ...calendar,
+                    form: { ...calendar.form, ...payload.shared },
+                    school_year: payload.school_year || calendar.school_year,
+                };
+                return `<section class="ads-calendar-package-level"><h3>${safeLevel}</h3>${_buildAdminCalendarPreview(levelPayload, checklistItems, checklistUploads)}</section>`;
             }).join('')}</div>`;
         }
         const e = (v) => String(v == null ? '' : v)
@@ -2899,8 +2917,8 @@ const ADS = (() => {
         const dept       = (form.f_dept            || 'Elementary School').trim();
         const sid        = (form.f_sid             || '').trim();
         const gov        = (form.f_gov             || '').trim();
-        const sy1        = (form.f_sy1             || '2026').trim();
-        const sy2        = (form.f_sy2             || '2027').trim();
+        const sy1        = calendarSchoolYearStart(form, payload.school_year);
+        const sy2        = sy1 + 1;
         const opening    = (form.f_opening         || '').trim();
         const closing    = (form.f_closing         || '').trim();
         const principal  = (form.f_principal       || '').trim();
@@ -2947,12 +2965,10 @@ const ADS = (() => {
         const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
         const DAY_SHORT   = ['Su','Mo','Tu','We','Th','Fr','Sa'];
 
-        const sy1i = parseInt(sy1, 10) || 2026;
-        const sy2i = parseInt(sy2, 10) || 2027;
         const ACAD_MONTHS = [
-            {y:sy1i,m:5},{y:sy1i,m:6},{y:sy1i,m:7},{y:sy1i,m:8},
-            {y:sy1i,m:9},{y:sy1i,m:10},{y:sy1i,m:11},
-            {y:sy2i,m:0},{y:sy2i,m:1},{y:sy2i,m:2},{y:sy2i,m:3},
+            {y:sy1,m:5},{y:sy1,m:6},{y:sy1,m:7},{y:sy1,m:8},
+            {y:sy1,m:9},{y:sy1,m:10},{y:sy1,m:11},
+            {y:sy2,m:0},{y:sy2,m:1},{y:sy2,m:2},{y:sy2,m:3},
         ];
 
         const daysInMonth  = (y, m)    => new Date(y, m + 1, 0).getDate();
@@ -3435,7 +3451,6 @@ const ADS = (() => {
     		importfile: 'import-excell.html',
     		speakers: 'speaker-roster.html',
     		certificates: 'certificate.html',
-    		certificatesplitter: 'certificates-splitter.html',
     		checklist: 'checklist.html',
     		documentssubmittedall: 'documents-submitted-all.html',
     		settings: 'main-settings.html',

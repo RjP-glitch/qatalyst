@@ -1051,6 +1051,10 @@ body {
     color: #6b7280;
 }
 
+.ads-permit-check-item.is-not-applicable { color: #6b7280; }
+.ads-permit-check-state { margin-left: auto; flex-shrink: 0; font-size: 11px; }
+.ads-permit-file-requirement { display: block; color: #1f2937; }
+
 .ads-permit-checklist-empty {
     color: #6b7280;
     font-size: 12px;

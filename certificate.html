@@ -14,7 +14,6 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
     <link rel="stylesheet" href="css/certificates.css?v4">
-    <!--<link rel="stylesheet" href="css/certificates-splitter.css">-->
     <link rel="stylesheet" href="css/notifications.css?v2">
     <link rel="stylesheet" href="css/manual-help-btn.css">
 
@@ -273,11 +272,6 @@
             </div>
             <div class="progress-text" id="progressText">Preparing...</div>
         </div>
-    </div>
-
-    <!-- Loading Overlay (used by Splitter auth only, hidden by default) -->
-    <div class="loading-overlay" id="loadingOverlay" style="display:none;">
-        <div class="loading-spinner"></div>
     </div>
 
     <div class="dashboard-toast" id="toast"></div>
@@ -918,7 +912,6 @@ SDO Baliwag SMME</textarea>
     <script src="js/permissions.js?v6"></script>
     <script src="js/notifications.js?v7"></script>
     <script src="js/certificates.js?v16"></script>
-    <!--<script src="js/certificates-splitter.js?v4"></script>-->
 
     <script>
     // ══════════════════════════════════════════════════════════════════════
@@ -926,7 +919,6 @@ SDO Baliwag SMME</textarea>
     // ══════════════════════════════════════════════════════════════════════
 
     // Simple stub kept so navigate() in certificates.js doesn't break
-    function switchPageTab(tab) { /* no-op: splitter is now inside upload modal */ }
 
     // ── Recipients toolbar: collapsed "Actions" menu (Export/Add/Bulk Send/Files) ──
     function toggleActionsMenu(evt) {
@@ -1088,7 +1080,7 @@ SDO Baliwag SMME</textarea>
             for (let i = 0; i < total; i++) {
                 setPct(Math.round((i / total) * 95), `Processing ${i+1} of ${total}`, `Page ${i+1}`);
 
-                // Extract name using splitter's existing function (from certificates-splitter.js)
+                // Extract the name from the certificate page.
                 let name = '';
                 try {
                     const result = await extractCertificateName(masterBytes.slice(), i);

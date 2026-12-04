@@ -69,7 +69,8 @@ try {
     }
 
     $type = strtolower(trim($_POST['type'] ?? ''));
-    $allowedTypes = ['tuition', 'no_tuition', 'calendar', 'permit', 'indorsement'];
+    if ($type === 'permit') jsonError('Submit permit applications through the School Permit Builder.', 422);
+    $allowedTypes = ['tuition', 'no_tuition', 'calendar', 'indorsement'];
     if (!in_array($type, $allowedTypes, true)) {
         jsonError('Invalid document type.', 422);
     }
@@ -107,7 +108,6 @@ try {
         'tuition'     => ['pdf', 'doc', 'docx'],
         'no_tuition'  => ['pdf', 'doc', 'docx'],
         'calendar'    => ['pdf', 'doc', 'docx', 'xlsx', 'txt'],
-        'permit'      => ['pdf', 'doc', 'docx'],
         'indorsement' => ['pdf', 'doc', 'docx'],
     ];
 
@@ -151,7 +151,6 @@ try {
         'tuition'     => 'Tuition Fee Document',
         'no_tuition'  => 'No Tuition Fee Increase',
         'calendar'    => 'School Calendar',
-        'permit'      => 'School Permit',
         'indorsement' => 'Indorsement Letter',
     ][$type] ?? ucfirst($type);
 

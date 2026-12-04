@@ -367,7 +367,7 @@
                             </div>
                             <div class="cover-body">
                                 <div class="cover-title" id="pv_cover_dept">School Calendar</div>
-                                <div class="cover-sy" id="pv_cover_sy">S.Y. 2026–2027</div>
+                                <div class="cover-sy" id="pv_cover_sy">S.Y. —</div>
                             </div>
                         </div>
                     </div>
@@ -395,16 +395,10 @@
                                 </div>
                                 <p class="salutation">Dear Sir/Ma'am,</p>
                                 <p>Greetings in Christ!</p>
-                                <p class="indent">We are pleased to submit to your good office the documents listed below for the School Year <strong id="pv_sy_ltr">2026–2027</strong> for your review and consideration.</p>
+                                <p class="indent">We are pleased to submit to your good office the documents listed below for the School Year <strong id="pv_sy_ltr">—</strong> for your review and consideration.</p>
                                 <p style="margin-top:14px">The following documents are attached:</p>
-                                <ul class="doc-list" id="pv_attached_list">
-                                    <li>Letter of Intent</li>
-                                    <li>School Calendar for S.Y. 2026-2027</li>
-                                    <li>Board Resolution</li>
-                                    <li>Photocopy of SEC Registration</li>
-                                    <li>Photocopy of Government Recognition/Permit</li>
-                                </ul>
-                                <p class="indent">We will commence the school year <strong id="pv_sy_ltr2">2026–2027</strong> on <span id="pv_trans_opening">—</span>, and conclude on <span id="pv_trans_closing">—</span>. Our primary mode of instruction will be full face-to-face learning. This calendar ensures a total of <span id="pv_trans_total_days">—</span> days in full compliance with DepEd policies. Thank you so much and God bless!</p>
+                                <ul class="doc-list" id="pv_attached_list"></ul>
+                                <p class="indent">We will commence the school year <strong id="pv_sy_ltr2">—</strong> on <span id="pv_trans_opening">—</span>, and conclude on <span id="pv_trans_closing">—</span>. Our primary mode of instruction will be full face-to-face learning. This calendar ensures a total of <span id="pv_trans_total_days">—</span> days in full compliance with DepEd policies. Thank you so much and God bless!</p>
                                 <div class="closing-block">
                                     <div class="closing">Sincerely,</div>
                                     <div class="sig-name"    id="pv_principal"></div>
@@ -477,7 +471,7 @@
                             </div></div>
                             <div class="cal-cover-body">
                                 <div class="cal-cover-title" id="pv_cal_cover_title">School Calendar<br>for</div>
-                                <div class="cal-cover-sy"    id="pv_cal_cover_sy">S.Y. 2026–2027</div>
+                                <div class="cal-cover-sy"    id="pv_cal_cover_sy">S.Y. —</div>
                             </div>
                         </div>
                     </div>
@@ -492,7 +486,7 @@
                                 <div class="lh-text"><h3 id="pv_school6"></h3><p id="pv_dept6"></p><p id="pv_meta6"></p></div>
                             </div></div>
                             <div class="summary-table-wrap" style="padding-top:22px">
-                                <div class="summary-heading" id="pv_sum_heading">SCHOOL CALENDAR<br>FOR SCHOOL YEAR 2026–2027</div>
+                                <div class="summary-heading" id="pv_sum_heading">SCHOOL CALENDAR<br>FOR SCHOOL YEAR —</div>
                                 <table class="summary-table">
                                     <thead><tr><th style="width:60%">MONTH</th><th>SCHOOL DAYS</th></tr></thead>
                                     <tbody id="pv_sum_simple"></tbody>
@@ -592,7 +586,7 @@
                                 <div class="lh-text"><h3 id="pv_school8"></h3><p id="pv_dept8"></p><p id="pv_meta8"></p></div>
                             </div></div>
                             <div class="monthly-wrap" style="padding-top:0">
-                                <div class="monthly-heading" id="pv_monthly_heading_1">SCHOOL CALENDAR FOR SCHOOL YEAR 2026–2027</div>
+                                <div class="monthly-heading" id="pv_monthly_heading_1">SCHOOL CALENDAR FOR SCHOOL YEAR —</div>
                                 <div id="pv_monthly_grid_1"></div>
                             </div>
                         </div>
@@ -603,7 +597,7 @@
                                 <div class="lh-text"><h3 id="pv_school9"></h3><p id="pv_dept9"></p><p id="pv_meta9"></p></div>
                             </div></div>
                             <div class="monthly-wrap" style="padding-top:0">
-                                <div class="monthly-heading" id="pv_monthly_heading_2">SCHOOL CALENDAR FOR SCHOOL YEAR 2026–2027</div>
+                                <div class="monthly-heading" id="pv_monthly_heading_2">SCHOOL CALENDAR FOR SCHOOL YEAR —</div>
                                 <div id="pv_monthly_grid_2"></div>
                                 <div class="legend-box" style="margin-top:8px">
                                     <div class="leg-title">Legend:</div>
@@ -636,10 +630,10 @@
   <input id="f_school"    />
   <select id="f_dept"><option value="Elementary School">Elementary School</option></select>
   <input id="f_sid"       /><input id="f_gov"       />
-  <input id="f_sy1"  value="2026" /><input id="f_sy2" value="2027" />
+  <input id="f_sy1"  /><input id="f_sy2" />
   <!-- Class dates -->
-  <input id="f_opening"  type="date" value="2026-06-08" />
-  <input id="f_closing"  type="date" value="2027-04-30" />
+  <input id="f_opening"  type="date" />
+  <input id="f_closing"  type="date" />
   <!-- Regional Director -->
   <input id="f_rd_name"   /><input id="f_rd_pos"   /><input id="f_rd_office" />
   <!-- SDS -->
@@ -735,11 +729,11 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="js/config.js"></script>
 <script src="js/school-portal-permissions.js"></script>
-<script src="js/school-portal-calendar.js?v43"></script>
+<script src="js/school-year.js"></script>
+<script src="js/school-portal-calendar.js?v53"></script>
 
 <script>
 /* ══════════════════════════════════════════════════════════════════
@@ -810,6 +804,8 @@
             var hpl  = (doc.payload && typeof doc.payload === 'object')
                        ? Object.assign({}, doc.payload) : {};
             if (!hpl.active_tab && doc.active_tab) hpl.active_tab = doc.active_tab;
+
+            hpl.school_year = doc.school_year || hpl.school_year;
 
             /* Update banner text */
             var title = doc.title || (hpl.form && hpl.form.f_school_name) || 'Submitted Calendar';

@@ -15,7 +15,6 @@ const PAGE_PERMISSIONS = {
     'dashboard.html': 'dashboard',
     'workshop-dashboard.html': 'programs',
     'certificate.html': 'certificates',
-    'certificates-splitter.html': 'certificates',
     'programs.html':    'programs',
     // Individual program section pages — each requires the 'programs' permission.
     // Previously missing from this map, so autoCheckPagePermission() allowed
@@ -45,7 +44,6 @@ const NAV_PERMISSIONS = {
     'dashboard': 'dashboard',
     'workshop-dashboard': 'programs',
     'certificates': 'certificates',
-    'certificatesplitter': 'certificates',
     'programs': 'programs',
     'importfile': 'programs',
     'speakers': 'speakers',

@@ -7,7 +7,7 @@
     <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;0,700;1,400;1,600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-    <link rel="stylesheet" href="css/school-portal-document-builder.css?v1" />
+    <link rel="stylesheet" href="css/school-portal-document-builder.css?v3" />
     <link rel="stylesheet" href="css/school-portal-tuition.css?v19" />
     <link rel="stylesheet" href="css/school-portal-notifications.css" />
     <style>
@@ -2749,41 +2749,7 @@
     }
 }
     /* ── Help / Tutorial tour ── */
-    const TF_TOUR_STEPS = [
-        { icon: 'fa-file-invoice-dollar', title: 'Welcome to the Tuition Fee Builder', body: 'This tool helps you prepare your school\'s official tuition fee documents for submission to the SDO. Follow the steps in the left panel to complete your document.' },
-        { icon: 'fa-circle-question',     title: 'Step 1 — Fee Submission Type',      body: 'Choose whether you are applying for a fee increase or retaining existing fees. Then select which school levels are covered.' },
-        { icon: 'fa-school',              title: 'Step 2 — School Information',        body: 'Fill in your school\'s name, address, IDs, and signatory information. This will appear on all document pages automatically.' },
-        { icon: 'fa-table-list',          title: 'Step 3 — Fee Schedule',              body: 'Enter tuition and miscellaneous fees per grade level. The Breakdown and Comparative Schedule pages update live as you type.' },
-        { icon: 'fa-magnifying-glass',    title: 'Step 4 — Review & Submit',           body: 'Review your summary, then use Final Submit to file your document.' },
-        { icon: 'fa-floppy-disk',         title: 'Auto-Save & Export',                 body: 'Your work is auto-saved as a draft. Use the <strong>⋮</strong> menu in the top bar to print or save the document as a PDF.' },
-    ];
-    let tfTourStep = 0;
-    function openTuitionHelp() { tfTourStep = 0; renderTuitionTourOverlay(); }
-    function renderTuitionTourOverlay() {
-        let overlay = document.getElementById('tfTourOverlay');
-        if (!overlay) {
-            overlay = document.createElement('div');
-            overlay.id = 'tfTourOverlay'; overlay.className = 'cal-tour-overlay';
-            overlay.onclick = (e) => { if (e.target === overlay) closeTuitionTour(); };
-            document.body.appendChild(overlay);
-        }
-        const step = TF_TOUR_STEPS[tfTourStep], total = TF_TOUR_STEPS.length, isLast = tfTourStep === total - 1;
-        overlay.innerHTML = `<div class="cal-tour-modal">
-            <button class="ctm-close" onclick="closeTuitionTour()"><i class="fa-solid fa-xmark"></i></button>
-            <div class="ctm-icon-wrap"><i class="fa-solid ${step.icon} ctm-icon"></i></div>
-            <div class="ctm-step-pills">${TF_TOUR_STEPS.map((_,i)=>`<span class="ctm-pip ${i===tfTourStep?'ctm-pip-active':i<tfTourStep?'ctm-pip-done':''}"></span>`).join('')}</div>
-            <h3 class="ctm-title">${step.title}</h3>
-            <p class="ctm-body">${step.body}</p>
-            <div class="ctm-footer">
-                <button class="ctm-btn ctm-btn-ghost" ${tfTourStep===0?'onclick="closeTuitionTour()"':'onclick="tfTourPrev()"'}>${tfTourStep===0?'Skip Tour':'<i class="fa-solid fa-arrow-left"></i> Back'}</button>
-                <span class="ctm-counter">${tfTourStep+1} / ${total}</span>
-                <button class="ctm-btn ctm-btn-primary" onclick="${isLast?'closeTuitionTour()':'tfTourNext()'}">${isLast?'<i class="fa-solid fa-check"></i> Got it!':'Next <i class="fa-solid fa-arrow-right"></i>'}</button>
-            </div></div>`;
-        overlay.style.display = 'flex';
-    }
-    function tfTourNext() { if (tfTourStep < TF_TOUR_STEPS.length - 1) { tfTourStep++; renderTuitionTourOverlay(); } else closeTuitionTour(); }
-    function tfTourPrev() { if (tfTourStep > 0) { tfTourStep--; renderTuitionTourOverlay(); } }
-    function closeTuitionTour() { const o = document.getElementById('tfTourOverlay'); if (o) o.style.display = 'none'; localStorage.setItem('edu_tf_tour_seen','1'); }
+    function openTuitionHelp() { window.openBuilderTutorial('tuition'); }
 
     /* ── Preview panel toggle ── */
     function toggleTuitionPreview() {
@@ -2833,7 +2799,8 @@
 </script>
 <script src="js/config.js?v5"></script>
 <script src="js/school-portal-permissions.js"></script>
-<script src="js/school-portal-tuition.js?v27"></script>
+<script src="js/school-portal-builder-tutorial.js?v1"></script>
+<script src="js/school-portal-tuition.js?v28"></script>
     <script src="js/school-portal-notifications.js?v3"></script>
 </body>
 </html>

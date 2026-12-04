@@ -308,6 +308,7 @@ function handleDelete(array $user, int $userId): void {
     $stmt->execute([':id' => $id, ':uid' => $userId]);
     $sub = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$sub) jsonError('Submission not found.', 404);
+    if ($sub['type'] === 'permit') jsonError('Submitted permit applications cannot be deleted by the school.', 403);
 
     $status = strtolower(trim($sub['status'] ?? ''));
     if (!in_array($status, ['pending', 'pending review', 'review', 'under review'], true)) {

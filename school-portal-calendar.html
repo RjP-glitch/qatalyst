@@ -10,8 +10,8 @@
 		rel="stylesheet" />
 	<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
 	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-	<link rel="stylesheet" href="css/school-portal-document-builder.css?v1" />
-	<link rel="stylesheet" href="css/school-portal-calendar.css?v33" />
+	<link rel="stylesheet" href="css/school-portal-document-builder.css?v3" />
+	<link rel="stylesheet" href="css/school-portal-calendar.css?v35" />
 	<link rel="stylesheet" href="css/school-portal-notifications.css" />
 	<style>
 		/* Supporting-document upload widget (Checklist tab). Kept inline since
@@ -252,7 +252,7 @@
 								</div>
 							</div>
 							<div class="fg"><label><i class="fa-solid fa-building-columns"></i> School
-										Name</label><input id="f_school" oninput="liveUpdate()" /></div>
+										Name</label><input id="f_school" readonly /></div>
 							<div class="fg"><label><i class="fa-solid fa-layer-group"></i> Calendar level in this package</label>
 								<select id="f_dept" onchange="handleCalendarLevelChange(this.value)">
 									<option>Kindergarten</option>
@@ -268,19 +268,17 @@
 									<button type="button" class="cal-copy-target-button" id="calCopyTargetButton" onclick="openCalendarCopyTargetsModal()">
 										<i class="fa-solid fa-copy"></i> Choose levels for this calendar…
 									</button>
-									<div class="cal-copy-target-summary" id="calCopyTargetSummary">Unified calendar: same marked dates for all levels</div>
+									<div class="cal-copy-target-summary" id="calCopyTargetSummary">Save &amp; Apply uses the current level only</div>
 								</div>
 							</div>
 							<div class="fg-pair">
-								<div class="fg"><label>School ID</label><input id="f_sid" oninput="liveUpdate()" /></div>
+								<div class="fg"><label>School ID</label><input id="f_sid" readonly /></div>
 								<div class="fg"><label>Gov. Recog. No.</label><input id="f_gov"
 										oninput="liveUpdate()" /></div>
 							</div>
 								<div class="fg-pair">
-								<div class="fg"><label>SY From</label><input id="f_sy1" value=""
-										oninput="liveUpdate()" /></div>
-								<div class="fg"><label>SY To</label><input id="f_sy2" value=""
-										oninput="liveUpdate()" /></div>
+								<div class="fg"><label for="f_sy1">SY From</label><select id="f_sy1" onchange="changeCalendarSchoolYear()"></select></div>
+								<div class="fg"><label for="f_sy2">SY To</label><input id="f_sy2" readonly /></div>
 							</div>
 						</div>
 
@@ -291,9 +289,9 @@
 							<div class="form-section-hdr"><i class="fa-solid fa-calendar-days"></i>Class Dates</div>
 							<div class="fg-pair">
 								<div class="fg"><label>Start of Classes</label><input type="date" id="f_opening"
-										value="2026-06-08" oninput="liveUpdate()" /></div>
+										required oninput="liveUpdate()" /></div>
 								<div class="fg"><label>End of Classes</label><input type="date" id="f_closing"
-										value="2027-04-30" oninput="liveUpdate()" /></div>
+										required oninput="liveUpdate()" /></div>
 							</div>
 						</div>
 
@@ -303,13 +301,13 @@
 						<div class="form-section" data-tabs="pg-checklist">
 							<div class="form-section-hdr"><i class="fa-solid fa-clipboard-list"></i>Checklist Info</div>
 							<div class="fg"><label>Name of School</label><input id="f_chk_school"
-										oninput="liveUpdate()" /></div>
+										readonly /></div>
 							<div class="fg"><label>Location / Address</label><input id="f_chk_address"
-										oninput="liveUpdate()" /></div>
+										readonly /></div>
 							<div class="fg"><label>School ID</label><input id="f_chk_school_id"
-										oninput="liveUpdate()" /></div>
+										readonly /></div>
 							<div class="fg"><label>Proposed</label><input id="f_chk_proposed"
-									value="School Calendar for 2026-2027" oninput="liveUpdate()" /></div>
+											readonly /></div>
 							<input type="hidden" id="f_chk_checked_by" value="" />
 							<div class="form-section-hdr"
 								style="font-size:9.5px;color:#6b7280;margin:9px 0 7px;border:none;padding-bottom:0;">
@@ -319,7 +317,7 @@
 							</div>
 							<div class="fg" style="color:#6b7280;font-size:10px;margin-top:4px;">
 								Requirements are managed by SDO under Settings → Supporting Docs (School Calendar).
-								Add a remark to note how each is satisfied.
+								Upload the required supporting files after saving your draft.
 							</div>
 						</div>
 
@@ -381,15 +379,9 @@
 
 						<!-- TRANSMITTAL BODY -->
 						<div class="form-section" data-tabs="pg-transmittal">
-							<div class="form-section-hdr"><i class="fa-solid fa-envelope-open-text"></i>Transmittal
-								Letter Body</div>
-							<div class="fg"><label>Attached Documents (one per line)</label>
-								<textarea id="f_attached" oninput="liveUpdate()">Letter of Intent
-School Calendar for S.Y. 2026-2027
-Board Resolution
-Photocopy of SEC Registration
-Photocopy of Government Recognition/Permit</textarea>
-							</div>
+							<div class="form-section-hdr"><i class="fa-solid fa-envelope-open-text"></i>Attached Documents</div>
+							<ul id="calTransmittalAttachments" class="doc-list"></ul>
+							<p class="fg-hint">Supporting files appear here after you upload them on the Checklist page.</p>
 						</div>
 
 						<div class="form-divider" data-tabs="pg-loi"></div>
@@ -399,10 +391,10 @@ Photocopy of Government Recognition/Permit</textarea>
 							<div class="form-section-hdr"><i class="fa-solid fa-pen-nib"></i>Letter of Intent — Body
 							</div>
 							<div class="fg"><label>Paragraph 1 (Indent)</label><textarea id="f_loi_p1"
-									oninput="liveUpdate()">I am writing to express our intent regarding the reopening of classes on June 8, 2026. I respectfully enclose the Elementary School Calendar for the School Year 2026-2027 to your good office for your perusal.</textarea>
+										oninput="liveUpdate()">We respectfully submit our proposed school calendar for your review.</textarea>
 							</div>
 							<div class="fg"><label>Paragraph 2 (Indent)</label><textarea id="f_loi_p2"
-									oninput="liveUpdate()">As we embark on this academic year, Marian College of Baliuag, Inc. pledges its full cooperation, engagement, and support to facilitate a smooth transition and successful resumption of classes.</textarea>
+										oninput="liveUpdate()">Our school is committed to supporting a smooth transition and successful resumption of classes.</textarea>
 							</div>
 							<div class="fg"><label>Closing Line</label><input id="f_loi_closing"
 									value="Thank you for your kind attention. May the grace of our Lord be upon you always!"
@@ -500,9 +492,9 @@ Photocopy of Government Recognition/Permit</textarea>
 							</div>
 							<div class="sig-managed-fields">
 							<div class="fg"><label>Approved By</label><input id="f_approved"
-									value="JESSIE L. AMIN, EdD, CESO V" oninput="liveUpdate()" readonly tabindex="-1" /></div>
+										placeholder="Load from saved signatories" readonly tabindex="-1" /></div>
 							<div class="fg"><label>Position</label><input id="f_app_pos"
-									value="Assistant Regional Director" oninput="liveUpdate()" readonly tabindex="-1" /></div>
+										placeholder="Load from saved signatories" readonly tabindex="-1" /></div>
 							<div class="fg"><label>Organization</label><input id="f_app_org"
 									value="" oninput="liveUpdate()" readonly tabindex="-1" placeholder="Load from saved signatories" /></div>
 							</div>
@@ -533,7 +525,7 @@ Photocopy of Government Recognition/Permit</textarea>
 										<div class="lh-logo-placeholder" id="lhLogoPlaceholder1"><i
 												class="fa-solid fa-school"></i></div>
 										<div class="lh-text">
-											<h3 id="pv_school">MARIAN COLLEGE OF BALIUAG, INC.</h3>
+											<h3 id="pv_school"></h3>
 											<p id="pv_dept">Elementary School</p>
 											<p id="pv_meta">School ID: 400679 &nbsp; Gov. Recog. No. E – 025 s. 1996</p>
 										</div>
@@ -541,7 +533,7 @@ Photocopy of Government Recognition/Permit</textarea>
 								</div>
 								<div class="cover-body">
 									<div class="cover-title" id="pv_cover_dept">Elementary<br>School Calendar</div>
-									<div class="cover-sy" id="pv_cover_sy">S.Y. 2026–2027</div>
+									<div class="cover-sy" id="pv_cover_sy">S.Y. —</div>
 								</div>
 							</div>
 						</div>
@@ -578,20 +570,14 @@ Photocopy of Government Recognition/Permit</textarea>
 									<p class="salutation">Dear Sir/Ma'am,</p>
 									<p>Greetings in Christ!</p>
 									<p class="indent">We are pleased to submit to your good office the documents listed
-										below of for the School Year <strong id="pv_sy_ltr">2026–2027</strong> for your
+										below of for the School Year <strong id="pv_sy_ltr">—</strong> for your
 										review and consideration.</p>
 									<p style="margin-top:14px">The following documents are attached:</p>
-									<ul class="doc-list" id="pv_attached_list">
-										<li>Letter of Intent</li>
-										<li>School Calendar for S.Y. 2026-2027</li>
-										<li>Board Resolution</li>
-										<li>Photocopy of SEC Registration</li>
-										<li>Photocopy of Government Recognition/Permit</li>
-									</ul>
+									<ul class="doc-list" id="pv_attached_list"></ul>
 									<p class="indent">We are pleased to inform your good office that will commence its
-										school year <strong id="pv_sy_ltr2">2026–2027</strong> on <span
-											id="pv_trans_opening">June 8, 2026</span>, and conclude on <span
-											id="pv_trans_closing">April 8, 2027</span>. Our primary mode of instruction will
+										school year <strong id="pv_sy_ltr2">—</strong> on <span
+											id="pv_trans_opening">the opening date</span>, and conclude on <span
+											id="pv_trans_closing">the closing date</span>. Our primary mode of instruction will
 										be full face-to-face learning. This calendar ensures a total of <span
 											id="pv_trans_total_days">—</span> days in full compliance with Department of
 										Education policies. Thank you so much and God bless!</p>
@@ -659,13 +645,8 @@ Photocopy of Government Recognition/Permit</textarea>
 									</div>
 									<p class="salutation">Dear Sir/Ma'am,</p>
 									<p>Greetings of peace!</p>
-									<p class="indent" id="pv_loi_p1">I am writing to express our intent regarding the
-										reopening of classes on June 8, 2026. I respectfully enclose the Elementary
-										School Calendar for the School Year 2026-2027 to your good office for your
-										perusal.</p>
-									<p class="indent" id="pv_loi_p2">As we embark on this academic year, Marian College
-										of Baliuag, Inc. pledges its full cooperation, engagement, and support to
-										facilitate a smooth transition and successful resumption of classes.</p>
+									<p class="indent" id="pv_loi_p1"></p>
+									<p class="indent" id="pv_loi_p2"></p>
 									<p id="pv_loi_closing">Thank you for your kind attention. May the grace of our Lord
 										be upon you always!</p>
 									<div class="closing-block">
@@ -697,7 +678,7 @@ Photocopy of Government Recognition/Permit</textarea>
 								</div>
 								<div class="cal-cover-body">
 									<div class="cal-cover-title" id="pv_cal_cover_title">School Calendar<br>for</div>
-									<div class="cal-cover-sy" id="pv_cal_cover_sy">S.Y. 2026–2027</div>
+									<div class="cal-cover-sy" id="pv_cal_cover_sy">S.Y. —</div>
 								</div>
 							</div>
 						</div>
@@ -721,7 +702,7 @@ Photocopy of Government Recognition/Permit</textarea>
 								</div>
 								<div class="summary-table-wrap" style="padding-top:22px">
 									<div class="summary-heading" id="pv_sum_heading">ELEMENTARY SCHOOL CALENDAR<br>FOR
-										SCHOOL YEAR 2026–2027</div>
+										SCHOOL YEAR —</div>
 									<table class="summary-table">
 										<thead>
 											<tr>
@@ -775,7 +756,7 @@ Photocopy of Government Recognition/Permit</textarea>
 								</div>
 								<div class="summary-table-wrap" style="padding-top:22px">
 									<div class="summary-heading" id="pv_sum_heading7">ELEMENTARY SCHOOL CALENDAR<br>FOR
-										SCHOOL YEAR 2026–2027</div>
+										SCHOOL YEAR —</div>
 									<table class="summary-table">
 										<thead>
 											<tr>
@@ -879,7 +860,7 @@ Photocopy of Government Recognition/Permit</textarea>
 
 								<div class="monthly-wrap" style="padding-top:0">
 									<div class="monthly-heading" id="pv_monthly_heading_1">SCHOOL CALENDAR FOR SCHOOL
-										YEAR 2026–2027</div>
+										YEAR —</div>
 									<div id="pv_monthly_grid_1"></div>
 								</div>
 							</div>
@@ -898,7 +879,7 @@ Photocopy of Government Recognition/Permit</textarea>
 								</div>
 								<div class="monthly-wrap" style="padding-top:0">
 									<div class="monthly-heading" id="pv_monthly_heading_2">SCHOOL CALENDAR FOR SCHOOL
-										YEAR 2026–2027</div>
+										YEAR —</div>
 									<div id="pv_monthly_grid_2"></div>
 									<div class="legend-box" style="margin-top:8px">
 										<div class="leg-title">Legend:</div>
@@ -929,7 +910,7 @@ Photocopy of Government Recognition/Permit</textarea>
 							<div class="cp-head-left">
 								<h2><i class="fa-solid fa-calendar-plus"></i> Calendar Picker</h2>
 								<p>Mark holidays, school activities, and exams for S.Y. <span
-										id="cp_sy_label">2026–2027</span></p>
+										id="cp_sy_label">—</span></p>
 							</div>
 							<div class="cp-head-right">
 								<button class="cp-head-action" id="cpToggleCategoriesBtn"
@@ -985,7 +966,7 @@ Photocopy of Government Recognition/Permit</textarea>
 									<div class="cp-toolbar-stack">
 										<div class="cp-month-nav"><button class="cp-nav-btn" onclick="cpPrevMonth()"><i
 													class="fa-solid fa-chevron-left"></i></button><span
-												class="cp-month-nav-label" id="cp_month_label">June 2026</span><button
+												class="cp-month-nav-label" id="cp_month_label">—</span><button
 												class="cp-nav-btn" onclick="cpNextMonth()"><i
 													class="fa-solid fa-chevron-right"></i></button></div>
 										<div class="cp-bound-row">
@@ -1058,21 +1039,6 @@ Photocopy of Government Recognition/Permit</textarea>
             localStorage.setItem('edu_cal_preview_hidden', hidden ? '1' : '0');
         }
     
-        /* ── Patch switchPage to also update the side nav buttons ── */
-        const _origSwitchPage = window.switchPage;
-        window.switchPage = function (id) {
-            _origSwitchPage?.(id);
-            if (typeof currentActivePage !== 'undefined' && id && id !== 'all') {
-                currentActivePage = id;
-            }
-            document.querySelectorAll('.dsn-btn').forEach(b => {
-                b.classList.toggle('active', b.dataset.page === id);
-            });
-            if (id === 'pg-summary' && typeof openCalPicker === 'function') {
-                setTimeout(openCalPicker, 150);
-            }
-        };
-
 		function ensureExportSourceBadges() {
 			document.querySelectorAll('.paper').forEach((paper) => {
 				if (paper.querySelector('.export-source-badge')) return;
@@ -1081,700 +1047,6 @@ Photocopy of Government Recognition/Permit</textarea>
 				badge.innerHTML = '<span class="export-badge-icon">Q</span><span>QATALYST SYSTEM</span>';
 				paper.appendChild(badge);
 			});
-		}
-    
-		/* NOTE: exportCalendarPDF() itself now lives in school-portal-calendar.js
-		   (loaded further down the page) — that's the version that actually
-		   runs, since later <script> declarations override earlier ones for
-		   same-named global functions. This file used to also define a
-		   print()-based exportCalendarPDF() here, but having two definitions
-		   of the same function was confusing and the unused one could mask
-		   bugs in the real one, so it's been removed. ensureExportSourceBadges()
-		   is still used (the real exportCalendarPDF() calls it). */
-
-		async function exportCalendarWord() {
-			closeTopBarMenu();
-			if (typeof window.docx === 'undefined' || typeof window.html2canvas === 'undefined') {
-				showToast('Word export needs the docx and html2canvas libraries.', 'fa-triangle-exclamation');
-				return;
-			}
-
-			const {
-				Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
-				WidthType, AlignmentType, BorderStyle, ShadingType, PageBreak, Footer, Header, ImageRun,
-				HeightRule, VerticalAlign
-			} = window.docx;
-
-			const PAGE_W = 11906;
-			const PAGE_H = 16838;
-			const MARGIN = 720;
-			const CONTENT_W = PAGE_W - MARGIN * 2;
-			const HEADER_H = 1200;
-			const BODY_H = PAGE_H - (MARGIN * 2) - HEADER_H - 200;
-			const COL_LOGO = 900;
-			const COL_TEXT = CONTENT_W - COL_LOGO;
-			const BODY_TEXT_SIZE = 20;
-			const BODY_BOLD_SIZE = 22;
-			const CELL_MARGIN = { top: 80, bottom: 80, left: 120, right: 120 };
-			const CAL_CELL_MARGIN = { top: 40, bottom: 40, left: 40, right: 40 };
-			const border = { style: BorderStyle.SINGLE, size: 4, color: '374151' };
-			const thinBorder = { style: BorderStyle.SINGLE, size: 2, color: 'CBD5E1' };
-			const nil = { style: BorderStyle.NIL };
-			const noBorders = { top: nil, bottom: nil, left: nil, right: nil, insideH: nil, insideV: nil };
-			const cellBorders = (b) => ({ top: b, bottom: b, left: b, right: b });
-			const noCellBorders = cellBorders(nil);
-			const defaultFont = 'Times New Roman';
-			const contentWidthPx = (PAGE_W - (MARGIN * 2)) / 1440 * 96;
-			const contentHeightPx = (PAGE_H - (MARGIN * 2)) / 1440 * 96;
-
-			const run = (text, opts = {}) => new TextRun({ text: String(text ?? ''), font: defaultFont, ...opts });
-			const para = (text, opts = {}) => new Paragraph({ children: [run(text, opts.run || {})], ...opts });
-			const paraRuns = (runs, opts = {}) => new Paragraph({ children: runs, ...opts });
-			const emptyPara = (after = 120) => new Paragraph({ children: [run('')], spacing: { after } });
-			const bodyPara = (text, opts = {}) => new Paragraph({
-				children: [run(text, { size: BODY_TEXT_SIZE, ...(opts.run || {}) })],
-				spacing: opts.spacing || { after: 120, line: 360 },
-				indent: opts.indent,
-			});
-
-			const textFrom = (id, fallback = '') => (document.getElementById(id)?.textContent || '').trim() || fallback;
-			const inputFrom = (id, fallback = '') => (document.getElementById(id)?.value || '').trim() || fallback;
-
-			const schoolName = textFrom('pv_school', inputFrom('f_school', 'School'));
-			const dept = textFrom('pv_dept', inputFrom('f_dept', ''));
-			const sid = inputFrom('f_sid', '');
-			const gov = inputFrom('f_gov', '');
-			const meta = textFrom('pv_meta', `School ID: ${sid}${gov ? '   ' + gov : ''}`.trim());
-			const sy1 = inputFrom('f_sy1', '20__');
-			const sy2 = inputFrom('f_sy2', '20__');
-			const syText = `S.Y. ${sy1}-${sy2}`;
-
-			const markStore = Object.keys(savedMarks || {}).length ? savedMarks : marks;
-			const remarkStore = Object.keys(savedRemarks || {}).length ? savedRemarks : remarks;
-
-			const dataUrlToUint8 = (dataUrl) => {
-				const base64 = (dataUrl || '').split(',')[1] || '';
-				if (!base64) return null;
-				const binary = atob(base64);
-				const len = binary.length;
-				const bytes = new Uint8Array(len);
-				for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
-				return bytes;
-			};
-
-			const logoData = (typeof logoDataUrl === 'string' && logoDataUrl)
-				|| localStorage.getItem('edu_school_logo') || '';
-			const logoBytes = logoData ? dataUrlToUint8(logoData) : null;
-
-			const buildMonthlyImagePages = async () => {
-				const monthlyPage = document.getElementById('pg-monthly');
-				if (!monthlyPage) return [];
-				const originalDisplay = monthlyPage.style.display;
-				monthlyPage.style.display = 'block';
-
-				const lhNodes = Array.from(monthlyPage.querySelectorAll('.lh'));
-				const lhDisplays = lhNodes.map(node => node.style.display);
-				lhNodes.forEach(node => { node.style.display = 'none'; });
-
-				const paperNodes = Array.from(monthlyPage.querySelectorAll('.paper'));
-				const images = [];
-				for (const paper of paperNodes) {
-					const canvas = await html2canvas(paper, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
-					images.push({ dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height });
-				}
-
-				lhNodes.forEach((node, idx) => { node.style.display = lhDisplays[idx] || ''; });
-				monthlyPage.style.display = originalDisplay || '';
-				return images.map((img) => {
-					const scale = Math.min(contentWidthPx / img.width, contentHeightPx / img.height);
-					const width = Math.round(img.width * scale);
-					const height = Math.round(img.height * scale);
-					const data = dataUrlToUint8(img.dataUrl);
-					return [new Paragraph({
-						children: [new ImageRun({ data, transformation: { width, height } })],
-						alignment: AlignmentType.CENTER,
-						spacing: { before: 0, after: 0 },
-					})];
-				});
-			};
-
-
-			const buildLetterhead = () => new Table({
-				width: { size: CONTENT_W, type: WidthType.DXA },
-				columnWidths: [COL_LOGO, COL_TEXT],
-				borders: noBorders,
-				rows: [new TableRow({
-					children: [
-						new TableCell({
-							width: { size: COL_LOGO, type: WidthType.DXA },
-							borders: noCellBorders,
-							margins: { top: 60, bottom: 60, left: 0, right: 0 },
-							children: logoBytes ? [new Paragraph({
-								alignment: AlignmentType.CENTER,
-								children: [new ImageRun({ data: logoBytes, transformation: { width: 52, height: 52 } })]
-							})] : [emptyPara(0)],
-						}),
-						new TableCell({
-							width: { size: COL_TEXT, type: WidthType.DXA },
-							borders: noCellBorders,
-							margins: { top: 40, bottom: 40, left: 0, right: 0 },
-							children: [
-								para(schoolName, { alignment: AlignmentType.CENTER, run: { bold: true, size: 24 } }),
-								para(dept, { alignment: AlignmentType.CENTER, run: { size: 20 } }),
-								para(meta, { alignment: AlignmentType.CENTER, run: { size: 18 } }),
-							]
-						}),
-					]
-				})],
-			});
-
-			const buildHeaderDivider = () => new Table({
-				width: { size: CONTENT_W, type: WidthType.DXA },
-				columnWidths: [CONTENT_W],
-				borders: noBorders,
-				rows: [new TableRow({
-					children: [new TableCell({
-						width: { size: CONTENT_W, type: WidthType.DXA },
-						borders: { top: nil, left: nil, right: nil, bottom: { style: BorderStyle.SINGLE, size: 8, color: '2456A4' } },
-						margins: { top: 0, bottom: 0, left: 0, right: 0 },
-						children: [new Paragraph({ children: [run(' ')], spacing: { before: 0, after: 0 } })],
-					})],
-				})],
-			});
-
-			const buildHeader = () => new Header({
-				children: [buildLetterhead(), buildHeaderDivider()],
-			});
-
-			const buildCenteredCoverBlock = (lines) => new Table({
-				width: { size: CONTENT_W, type: WidthType.DXA },
-				columnWidths: [CONTENT_W],
-				borders: noBorders,
-				rows: [new TableRow({
-					height: { value: BODY_H, rule: HeightRule.ATLEAST },
-					children: [new TableCell({
-						width: { size: CONTENT_W, type: WidthType.DXA },
-						borders: noCellBorders,
-						verticalAlign: VerticalAlign.CENTER,
-						children: lines.map(line => new Paragraph({
-							alignment: AlignmentType.CENTER,
-							children: [run(line.text, line.run || {})],
-							spacing: line.spacing || { after: 80 },
-						})),
-					})],
-				})]
-			});
-
-			const getDateLabel = (value) => {
-				const v = value ? new Date(value + 'T00:00') : null;
-				return v && !isNaN(v.getTime())
-					? v.toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })
-					: '';
-			};
-
-			const opening = inputFrom('f_opening', '');
-			const closing = inputFrom('f_closing', '');
-			const openingDate = getDateLabel(opening);
-			const closingDate = getDateLabel(closing);
-
-			const calcSchoolDaysInMonth = (y, m) => {
-				const bounds = getPickerDateBounds();
-				const total = daysInMonth(y, m);
-				let count = 0;
-				for (let d = 1; d <= total; d++) {
-					if (!isDateWithinPickerRange(y, m, d, bounds)) continue;
-					const isWknd = isWeekend(y, m, d);
-					const k = mkKey(y, m, d);
-					const markKey = markStore[k];
-					if (!markKey) { if (!isWknd) count++; continue; }
-					const legend = legends[markKey];
-					const inc = legend ? legend.includeInSchoolDays !== false : true;
-					if (!isWknd && inc) count++;
-				}
-				return count;
-			};
-
-			const buildMiniCalendarTable = (y, m, width) => {
-				const totalDays = daysInMonth(y, m);
-				const firstDow = new Date(y, m, 1).getDay();
-				const colW = Math.floor(width / 7);
-				const rows = [];
-				rows.push(new TableRow({
-					cantSplit: true,
-					children: [new TableCell({
-						columnSpan: 7,
-						width: { size: width, type: WidthType.DXA },
-						borders: noCellBorders,
-						shading: { type: ShadingType.CLEAR, fill: '0A1F3D' },
-						margins: { top: 50, bottom: 50, left: 40, right: 40 },
-						children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [run(MONTH_NAMES[m].toUpperCase(), { size: 18, bold: true, color: 'FFFFFF' })], spacing: { after: 0 } })],
-					})],
-				}));
-				rows.push(new TableRow({
-					children: DAY_SHORT.map((d) => new TableCell({
-						width: { size: colW, type: WidthType.DXA },
-						borders: noCellBorders,
-						margins: CAL_CELL_MARGIN,
-						children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [run(d, { size: 16, bold: true })], spacing: { after: 0 } })],
-					}))
-				}));
-
-				let cells = [];
-				for (let i = 0; i < firstDow; i++) {
-					cells.push(new TableCell({ width: { size: colW, type: WidthType.DXA }, borders: cellBorders(thinBorder), margins: CAL_CELL_MARGIN, children: [emptyPara(0)] }));
-				}
-				for (let d = 1; d <= totalDays; d++) {
-					const k = mkKey(y, m, d);
-					const markKey = markStore[k];
-					const legend = markKey ? legends[markKey] : null;
-					const symbol = markKey === 'holiday' ? 'X' : (['activity', 'exam'].includes(markKey) ? (legend?.symbol || '') : '');
-					const isWeekend = [0, 6].includes(new Date(y, m, d).getDay());
-					const openingDateForCell = parseDateOnly(opening);
-					const closingDateForCell = parseDateOnly(closing);
-					const isStartDay = openingDateForCell && openingDateForCell.getFullYear() === y && openingDateForCell.getMonth() === m && openingDateForCell.getDate() === d;
-					const isEndDay = closingDateForCell && closingDateForCell.getFullYear() === y && closingDateForCell.getMonth() === m && closingDateForCell.getDate() === d;
-					const cellDate = new Date(y, m, d);
-					const inClassRange = (!opening || cellDate >= parseDateOnly(opening)) && (!closing || cellDate <= parseDateOnly(closing));
-					const isSchoolDate = !isWeekend && inClassRange && (markKey ? markKey !== 'holiday' && legend?.includeInSchoolDays !== false : true);
-					const dayColor = isStartDay ? '15803D' : isEndDay ? 'B8860B' : markKey === 'holiday' ? 'DC2626' : (isSchoolDate ? '1D4ED8' : (isWeekend ? '94A3B8' : '374151'));
-					const dayFill = isStartDay ? '15803D' : isEndDay ? 'B8860B' : markKey === 'holiday' ? 'FEE2E2' : (isSchoolDate ? 'BFDBFE' : (isWeekend ? 'F8FAFC' : 'FFFFFF'));
-					const dayRuns = [];
-					if (isStartDay) dayRuns.push(run('📖 ', { size: 12, color: '15803D' }));
-					if (isEndDay) dayRuns.push(run('🎓 ', { size: 12, color: 'B8860B' }));
-					dayRuns.push(run(String(d), { size: 16, bold: true, color: dayColor }));
-					if (symbol) dayRuns.push(run(' ' + symbol, { size: 14, color: '64748B' }));
-					cells.push(new TableCell({
-						width: { size: colW, type: WidthType.DXA },
-						borders: cellBorders(thinBorder),
-						shading: { fill: dayFill, type: ShadingType.CLEAR },
-						margins: CAL_CELL_MARGIN,
-						children: [new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 0 }, children: dayRuns })],
-					}));
-					if (cells.length === 7) {
-						rows.push(new TableRow({ children: cells }));
-						cells = [];
-					}
-				}
-				if (cells.length) {
-					while (cells.length < 7) {
-						cells.push(new TableCell({ width: { size: colW, type: WidthType.DXA }, borders: cellBorders(thinBorder), margins: CAL_CELL_MARGIN, children: [emptyPara(0)] }));
-					}
-					rows.push(new TableRow({ children: cells }));
-				}
-				return new Table({ width: { size: width, type: WidthType.DXA }, columnWidths: new Array(7).fill(colW), rows });
-			};
-
-			const getMonthEntries = (y, m) => {
-				const monthMarks = Object.entries(markStore).filter(([k]) => {
-					const [ky, km] = k.split('-').map(Number);
-					return ky === y && km === m;
-				}).sort((a, b) => parseInt(a[0].split('-')[2], 10) - parseInt(b[0].split('-')[2], 10));
-				const openingDateObj = parseDateOnly(opening);
-				const closingDateObj = parseDateOnly(closing);
-				const sameStartEnd = openingDateObj && closingDateObj && openingDateObj.getTime() === closingDateObj.getTime();
-				const specialKeys = new Set();
-				if (openingDateObj && openingDateObj.getFullYear() === y && openingDateObj.getMonth() === m) specialKeys.add(mkKey(y, m, openingDateObj.getDate()));
-				if (!sameStartEnd && closingDateObj && closingDateObj.getFullYear() === y && closingDateObj.getMonth() === m) specialKeys.add(mkKey(y, m, closingDateObj.getDate()));
-				const monthNotes = Object.entries(remarkStore).filter(([k]) => {
-					const [ky, km] = k.split('-').map(Number);
-					return ky === y && km === m && !markStore[k] && !specialKeys.has(k);
-				}).map(([k]) => [k, '__note_only__']);
-
-				const combined = [...monthMarks, ...monthNotes];
-				if (openingDateObj && openingDateObj.getFullYear() === y && openingDateObj.getMonth() === m) {
-					const key = mkKey(y, m, openingDateObj.getDate());
-					combined.push([key, sameStartEnd ? '__start_end__' : '__start__']);
-				}
-				if (!sameStartEnd && closingDateObj && closingDateObj.getFullYear() === y && closingDateObj.getMonth() === m) {
-					const key = mkKey(y, m, closingDateObj.getDate());
-					combined.push([key, '__end__']);
-				}
-				combined.sort((a, b) => parseInt(a[0].split('-')[2], 10) - parseInt(b[0].split('-')[2], 10));
-
-				const grouped = [];
-				combined.forEach(([k, type]) => {
-					const day = parseInt(k.split('-')[2], 10);
-					const remark = remarkStore[k] || '';
-					const last = grouped[grouped.length - 1];
-					const canMerge = last
-						&& last.type === type
-						&& last.remark === remark
-						&& day === last.endDay + 1
-						&& !['__start__', '__end__', '__start_end__'].includes(type);
-					if (canMerge) { last.endDay = day; return; }
-					grouped.push({ type, remark, startDay: day, endDay: day });
-				});
-				return grouped;
-			};
-
-			const buildMonthActivityParagraphs = (y, m) => {
-				const entries = getMonthEntries(y, m);
-				if (!entries.length) {
-					return [para('No activities marked', { run: { italics: true, size: 18 }, spacing: { after: 40 } })];
-				}
-				return entries.flatMap((entry) => {
-					const dayLabel = entry.startDay === entry.endDay
-						? String(entry.startDay)
-						: `${entry.startDay}-${entry.endDay}`;
-					let label = '';
-					let note = '';
-					if (entry.type === '__start_end__') { label = 'Start and End of Classes'; note = entry.remark; }
-					else if (entry.type === '__start__') { label = 'Start of Classes'; note = entry.remark; }
-					else if (entry.type === '__end__') { label = 'End of Classes'; note = entry.remark; }
-					else if (entry.type === '__note_only__') label = entry.remark || '';
-					else {
-						const leg = legends[entry.type] || { label: entry.type };
-						label = entry.remark || leg.label;
-					}
-					const main = new Paragraph({
-						children: [run(`${dayLabel}: ${label}`, { size: entry.type === '__note_only__' ? 15 : 18, italic: entry.type === '__note_only__', color: entry.type === '__note_only__' ? '64748B' : '374151' })],
-						bullet: { level: 0 },
-						spacing: { after: 40 },
-					});
-					const secondary = note ? new Paragraph({ children: [run(`      ${note}`, { size: 14, italic: true, color: '64748B' })], spacing: { after: 40 } }) : null;
-					return secondary ? [main, secondary] : [main];
-				});
-			};
-
-			const buildMonthBlock = (y, m) => {
-				const leftW = Math.floor(CONTENT_W * 0.42);
-				const rightW = CONTENT_W - leftW;
-				const activityList = buildMonthActivityParagraphs(y, m);
-				const calTable = buildMiniCalendarTable(y, m, rightW);
-				const classDays = calcSchoolDaysInMonth(y, m);
-				return new Table({
-					width: { size: CONTENT_W, type: WidthType.DXA },
-					columnWidths: [leftW, rightW],
-					borders: noBorders,
-					rows: [new TableRow({
-						children: [
-							new TableCell({
-								width: { size: leftW, type: WidthType.DXA },
-								borders: noCellBorders,
-									children: [...activityList],
-							}),
-							new TableCell({
-								width: { size: rightW, type: WidthType.DXA },
-								borders: noCellBorders,
-								children: [
-									calTable,
-								para(`Class days: ${classDays}`, { run: { size: 20, bold: true }, alignment: AlignmentType.RIGHT, spacing: { before: 40 } }),
-								],
-							}),
-						]
-					})]
-				});
-			};
-
-			const buildSummaryTable = () => {
-				const colMonth = Math.floor(CONTENT_W * 0.6);
-				const colDays = CONTENT_W - colMonth;
-				const rows = [new TableRow({
-					children: [
-						new TableCell({
-							width: { size: colMonth, type: WidthType.DXA },
-							borders: cellBorders(border),
-							shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
-							margins: CELL_MARGIN,
-							children: [para('MONTH', { alignment: AlignmentType.CENTER, run: { bold: true, size: 18 } })],
-						}),
-						new TableCell({
-							width: { size: colDays, type: WidthType.DXA },
-							borders: cellBorders(border),
-							shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
-							margins: CELL_MARGIN,
-							children: [para('SCHOOL DAYS', { alignment: AlignmentType.CENTER, run: { bold: true, size: 18 } })],
-						}),
-					]
-				})];
-				let grandTotal = 0;
-				ACAD_MONTHS.forEach(({ y, m }) => {
-					const days = calcSchoolDaysInMonth(y, m);
-					grandTotal += days;
-					rows.push(new TableRow({
-						children: [
-							new TableCell({
-								width: { size: colMonth, type: WidthType.DXA },
-								borders: cellBorders(border),
-								margins: CELL_MARGIN,
-								children: [para(MONTH_NAMES[m], { run: { size: 18 } })],
-							}),
-							new TableCell({
-								width: { size: colDays, type: WidthType.DXA },
-								borders: cellBorders(border),
-								margins: CELL_MARGIN,
-								children: [para(String(days), { alignment: AlignmentType.CENTER, run: { size: 18 } })],
-							}),
-						]
-					}));
-				});
-				rows.push(new TableRow({
-					children: [
-						new TableCell({
-							width: { size: colMonth, type: WidthType.DXA },
-							borders: cellBorders(border),
-							margins: CELL_MARGIN,
-							children: [para('TOTAL', { run: { bold: true, size: 18 } })],
-						}),
-						new TableCell({
-							width: { size: colDays, type: WidthType.DXA },
-							borders: cellBorders(border),
-							margins: CELL_MARGIN,
-							children: [para(String(grandTotal), { alignment: AlignmentType.CENTER, run: { bold: true, size: 18 } })],
-						}),
-					]
-				}));
-				return new Table({ width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: [colMonth, colDays], rows });
-			};
-
-			const buildChecklistTable = () => {
-				const colNo = 700;
-				const colReq = Math.floor((CONTENT_W - colNo) * 0.65);
-				const colRem = CONTENT_W - colNo - colReq;
-				const rows = [new TableRow({
-					children: [
-						new TableCell({
-							width: { size: colNo, type: WidthType.DXA },
-							borders: cellBorders(border),
-							shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
-							margins: CELL_MARGIN,
-							children: [para('No.', { alignment: AlignmentType.CENTER, run: { bold: true, size: 18 } })],
-						}),
-						new TableCell({
-							width: { size: colReq, type: WidthType.DXA },
-							borders: cellBorders(border),
-							shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
-							margins: CELL_MARGIN,
-							children: [para('Requirements', { alignment: AlignmentType.CENTER, run: { bold: true, size: 18 } })],
-						}),
-						new TableCell({
-							width: { size: colRem, type: WidthType.DXA },
-							borders: cellBorders(border),
-							shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
-							margins: CELL_MARGIN,
-							children: [para('Remarks', { alignment: AlignmentType.CENTER, run: { bold: true, size: 18 } })],
-						}),
-					]
-				})];
-				for (let i = 1; i <= 5; i++) {
-					rows.push(new TableRow({
-						children: [
-							new TableCell({
-								width: { size: colNo, type: WidthType.DXA },
-								borders: cellBorders(border),
-								margins: CELL_MARGIN,
-								children: [para(String(i), { alignment: AlignmentType.CENTER, run: { size: 18 } })],
-							}),
-							new TableCell({
-								width: { size: colReq, type: WidthType.DXA },
-								borders: cellBorders(border),
-								margins: CELL_MARGIN,
-								children: [para(textFrom('pv_chk_req' + i), { run: { size: 18 } })],
-							}),
-							new TableCell({
-								width: { size: colRem, type: WidthType.DXA },
-								borders: cellBorders(border),
-								margins: CELL_MARGIN,
-								children: [para(textFrom('pv_chk_remark' + i), { run: { size: 18 } })],
-							}),
-						]
-					}));
-				}
-				return new Table({ width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: [colNo, colReq, colRem], rows });
-			};
-
-			const buildCoverPage = () => {
-				const deptShort = (dept || '').replace(/\s*school$/i, '') || dept || 'School';
-				return [
-					buildCenteredCoverBlock([
-						{ text: deptShort, run: { bold: true, size: 64 }, spacing: { after: 56 } },
-						{ text: 'School Calendar', run: { bold: true, size: 55 }, spacing: { after: 192 } },
-						{ text: syText, run: { bold: true, size: 49 }, spacing: { after: 0 } },
-					]),
-				];
-			};
-
-			const buildTransmittalPage = () => {
-				const totalDays = ACAD_MONTHS.reduce((sum, { y, m }) => sum + calcSchoolDaysInMonth(y, m), 0);
-				return [
-					emptyPara(140),
-					bodyPara(textFrom('pv_rd_name'), { run: { bold: true, size: BODY_BOLD_SIZE } }),
-					bodyPara(textFrom('pv_rd_pos')),
-					bodyPara(textFrom('pv_rd_office')),
-					emptyPara(80),
-					bodyPara(`Thru: ${textFrom('pv_sds_name')}`, { run: { bold: true, size: BODY_BOLD_SIZE } }),
-					bodyPara(textFrom('pv_sds_pos')),
-					bodyPara(textFrom('pv_sds_office')),
-					bodyPara(textFrom('pv_sds_city')),
-					emptyPara(80),
-					bodyPara('Dear Sir/Ma\'am,'),
-					bodyPara('Greetings in Christ!'),
-					bodyPara(
-						`We are pleased to submit to your good office the documents listed below for the School Year ${sy1}-${sy2} for your review and consideration.`,
-						{ indent: { firstLine: 720 } }
-					),
-					bodyPara('The following documents are attached:'),
-					...Array.from(document.querySelectorAll('#pv_attached_list li')).map(li => new Paragraph({
-						children: [run(li.textContent || '', { size: BODY_TEXT_SIZE })],
-						bullet: { level: 0 },
-						spacing: { after: 80, line: 360 },
-					})),
-					bodyPara(
-						`We are pleased to inform your good office that will commence its school year ${sy1}-${sy2} on ${openingDate || textFrom('pv_trans_opening')}, and conclude on ${closingDate || textFrom('pv_trans_closing')}. Our primary mode of instruction will be full face-to-face learning. This calendar ensures a total of ${textFrom('pv_trans_total_days') || totalDays} days in full compliance with Department of Education policies. Thank you so much and God bless!`,
-						{ indent: { firstLine: 720 } }
-					),
-					emptyPara(140),
-					bodyPara('Sincerely,'),
-					bodyPara(textFrom('pv_principal'), { run: { bold: true, size: BODY_BOLD_SIZE } }),
-					bodyPara(textFrom('pv_principal_title')),
-					textFrom('pv_principal_contact') ? bodyPara(textFrom('pv_principal_contact')) : emptyPara(0),
-				];
-			};
-
-			const buildLoiCoverPage = () => [
-				buildCenteredCoverBlock([
-					{ text: 'Letter of Intent', run: { bold: true, size: 55 }, spacing: { after: 0 } },
-				]),
-			];
-
-			const buildLoiPage = () => [
-				emptyPara(140),
-				bodyPara(textFrom('pv_rd_name2'), { run: { bold: true, size: BODY_BOLD_SIZE } }),
-				bodyPara(textFrom('pv_rd_pos2')),
-				bodyPara(textFrom('pv_rd_office2')),
-				emptyPara(80),
-				bodyPara(`Thru: ${textFrom('pv_sds_name2')}`, { run: { bold: true, size: BODY_BOLD_SIZE } }),
-				bodyPara(textFrom('pv_sds_pos2')),
-				bodyPara(textFrom('pv_sds_office2')),
-				bodyPara(textFrom('pv_sds_city2')),
-				emptyPara(80),
-				bodyPara('Dear Sir/Ma\'am,'),
-				bodyPara('Greetings of peace!'),
-				bodyPara(textFrom('pv_loi_p1'), { indent: { firstLine: 720 } }),
-				bodyPara(textFrom('pv_loi_p2'), { indent: { firstLine: 720 } }),
-				bodyPara(textFrom('pv_loi_closing')),
-				emptyPara(140),
-				bodyPara('Truly yours,'),
-				bodyPara(textFrom('pv_principal2'), { run: { bold: true, size: BODY_BOLD_SIZE } }),
-				bodyPara(textFrom('pv_principal_title2')),
-				textFrom('pv_principal_contact2') ? bodyPara(textFrom('pv_principal_contact2')) : emptyPara(0),
-			];
-
-			const buildCalCoverPage = () => [
-				buildCenteredCoverBlock([
-					{ text: 'School Calendar for', run: { bold: true, size: 49 }, spacing: { after: 86 } },
-					{ text: syText, run: { bold: true, size: 49 }, spacing: { after: 0 } },
-				]),
-			];
-
-			const buildSummaryPage = () => {
-				const headingText = textFrom('pv_sum_heading');
-				const headingLines = headingText.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
-				const headingParas = headingLines.length
-					? headingLines.map(line => new Paragraph({ alignment: AlignmentType.CENTER, children: [run(line, { bold: true, size: 22 })], spacing: { after: 20 } }))
-					: [new Paragraph({ alignment: AlignmentType.CENTER, children: [run(`SCHOOL CALENDAR FOR SCHOOL YEAR ${sy1}-${sy2}`, { bold: true, size: 22 })], spacing: { after: 20 } })];
-				return [
-					emptyPara(80),
-					...headingParas,
-					emptyPara(60),
-					buildSummaryTable(),
-					emptyPara(120),
-					para('Prepared By:', { run: { size: 18 } }),
-					para(textFrom('pv_sum_principal'), { run: { bold: true, size: 20 } }),
-					para(textFrom('pv_sum_principal_title'), { run: { size: 18 } }),
-					emptyPara(80),
-					para('Recommending Approval:', { run: { size: 18 } }),
-					para(textFrom('pv_recommending'), { run: { bold: true, size: 20 } }),
-					para(textFrom('pv_rec_pos'), { run: { size: 18 } }),
-					para(textFrom('pv_rec_org'), { run: { size: 18 } }),
-					emptyPara(80),
-					para('Approved:', { run: { size: 18 } }),
-					para(textFrom('pv_approved'), { run: { bold: true, size: 20 } }),
-					para(textFrom('pv_app_pos'), { run: { size: 18 } }),
-					para(textFrom('pv_app_org'), { run: { size: 18 } }),
-				];
-			};
-
-			const buildChecklistPage = () => [
-				emptyPara(80),
-				para(`Name of School: ${textFrom('pv_chk_school')}`, { run: { size: 18 } }),
-				para(`Location/Address: ${textFrom('pv_chk_address')}`, { run: { size: 18 } }),
-				para(`School ID: ${textFrom('pv_chk_school_id')}`, { run: { size: 18 } }),
-				para(`Proposed: ${textFrom('pv_chk_proposed')}`, { run: { size: 18 }, spacing: { after: 120 } }),
-				new Paragraph({ alignment: AlignmentType.CENTER, children: [run('CHECKLIST FOR SUBMISSION OF CALENDAR ACTIVITIES', { bold: true, size: 18 })], spacing: { after: 80 } }),
-				buildChecklistTable(),
-				emptyPara(120),
-				para('Checked by:', { run: { size: 18 } }),
-				para(textFrom('pv_chk_checked_by'), { run: { bold: true, size: 20 } }),
-			];
-
-			const buildMonthlyPage = (months, headingId) => {
-				const heading = textFrom(headingId) || `SCHOOL CALENDAR FOR SCHOOL YEAR ${sy1}-${sy2}`;
-				const monthBlocks = [];
-				months.forEach(({ y, m }) => {
-					monthBlocks.push(buildMonthBlock(y, m));
-				});
-				return [
-					new Paragraph({ alignment: AlignmentType.CENTER, children: [run(heading, { bold: true, size: 20 })], spacing: { after: 40 } }),
-					...monthBlocks,
-				];
-			};
-
-			try {
-				const pages = [
-					buildCoverPage(),
-					buildTransmittalPage(),
-					buildLoiCoverPage(),
-					buildLoiPage(),
-					buildCalCoverPage(),
-					buildSummaryPage(),
-					buildChecklistPage(),
-				];
-
-				const monthlyImagePages = await buildMonthlyImagePages();
-				if (monthlyImagePages.length) {
-					monthlyImagePages.forEach(page => pages.push(page));
-				} else {
-					pages.push(buildMonthlyPage(ACAD_MONTHS.slice(0, 6), 'pv_monthly_heading_1'));
-					pages.push(buildMonthlyPage(ACAD_MONTHS.slice(6), 'pv_monthly_heading_2'));
-				}
-
-				const children = [];
-				pages.forEach((page, idx) => {
-					children.push(...page);
-					if (idx < pages.length - 1) {
-						children.push(new Paragraph({ children: [new PageBreak()] }));
-					}
-				});
-
-				const header = buildHeader();
-				const doc = new Document({
-					sections: [{
-						properties: {
-							page: {
-								size: { width: PAGE_W, height: PAGE_H },
-								margin: { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN, header: 360, footer: 360 },
-							},
-						},
-						headers: { default: header },
-						children,
-					}],
-				});
-
-				const blob = await Packer.toBlob(doc);
-				const url = URL.createObjectURL(blob);
-				const a = document.createElement('a');
-				const safeTitle = (typeof buildCalendarDocumentTitle === 'function')
-					? buildCalendarDocumentTitle()
-					: (document.getElementById('f_school')?.value || 'school-calendar');
-				a.href = url;
-				a.download = safeTitle.replace(/[\\/?:%*|"<>]/g, '-') + '.docx';
-				a.click();
-				URL.revokeObjectURL(url);
-				showToast('Word document exported (editable).', 'fa-file-word');
-			} catch (err) {
-				showToast('Word export failed: ' + (err.message || 'Unknown error'), 'fa-circle-xmark');
-			}
 		}
     
         /* ══════════════════════════════════════════════════════
@@ -1949,11 +1221,12 @@ Photocopy of Government Recognition/Permit</textarea>
         })();
     
     </script>
-	<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
 	<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 	<script src="js/config.js?v4"></script>
 	<script src="js/school-portal-permissions.js"></script>
-	<script src="js/school-portal-calendar.js?v47"></script>
+	<script src="js/school-portal-builder-tutorial.js?v1"></script>
+	<script src="js/school-year.js"></script>
+	<script src="js/school-portal-calendar.js?v53"></script>
 	<script src="js/school-portal-notifications.js?v3"></script>
 </body>
 

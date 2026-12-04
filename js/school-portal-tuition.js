@@ -295,27 +295,30 @@ function initTuitionYearChoosers() {
     ['tfCurrentSY', 'tfProposedSY'].forEach(id => {
         const select = $(id);
         if (!select || select.tagName !== 'SELECT') return;
-        // New tuition filings should offer the current school year and future
-        // years only. setTuitionYearValue() adds a saved historical value when
-        // an older existing document is opened for review or correction.
-        for (let year = start; year <= start + 20; year++) {
+        // Keep the placeholder and rebuild the choices for the active document.
+        select.options.length = 1;
+        for (let year = start; year <= start + 2; year++) {
             const value = `${year}-${year + 1}`;
-            if ([...select.options].some(option => option.value === value)) continue;
             const option = document.createElement('option');
             option.value = value;
             option.textContent = `S.Y. ${year}–${year + 1}`;
             select.appendChild(option);
         }
+        select.value = '';
     });
 }
 
 function onTuitionSchoolYearChange(changed) {
-    const selected = $(changed === 'current' ? 'tfCurrentSY' : 'tfProposedSY');
-    const start = parseTuitionSYStart(selected?.value);
+    let current = val('tfCurrentSY');
+    let proposed = val('tfProposedSY');
+    const start = parseTuitionSYStart(changed === 'current' ? current : proposed);
     if (start !== null) {
-        if (changed === 'current') setTuitionYearValue('tfProposedSY', `${start + 1}-${start + 2}`);
-        else setTuitionYearValue('tfCurrentSY', `${start - 1}-${start}`);
+        if (changed === 'current') proposed = `${start + 1}-${start + 2}`;
+        else current = `${start - 1}-${start}`;
     }
+    initTuitionYearChoosers();
+    setTuitionYearValue('tfCurrentSY', current);
+    setTuitionYearValue('tfProposedSY', proposed);
     void refreshTuitionFeeBaseline({ force: true, persistAfterApply: true });
     scheduleSave();
     tfLiveUpdate();
@@ -2476,6 +2479,7 @@ async function loadSavedDoc(id) {
         $('tfAddress').value          = f.address           || localStorage.getItem('edu_school_address') || '';
         $('tfSchoolId').value         = f.school_id         || localStorage.getItem('edu_deped_id')       || localStorage.getItem('edu_school_id_no') || '';
         $('tfGovRecogNo').value       = f.gov_recog         || '';
+        initTuitionYearChoosers();
         setTuitionYearValue('tfCurrentSY', f.current_sy || '');
         setTuitionYearValue('tfProposedSY', f.proposed_sy || '');
         updateTuitionSubmissionGuard();
@@ -2648,8 +2652,7 @@ function startNewDoc() {
     $('btnStep1Next').disabled = true;
     applyPctFieldVisibility();
     resetFeeInputs();
-    setTuitionYearValue('tfCurrentSY', '');
-    setTuitionYearValue('tfProposedSY', '');
+    initTuitionYearChoosers();
     document.querySelectorAll('.tf-input').forEach(el => { if (!el.readOnly) el.value = ''; });
     if ($('tfPrincipalPosition')) $('tfPrincipalPosition').value = '';
     if ($('tfReviewedByPosition')) $('tfReviewedByPosition').value = '';

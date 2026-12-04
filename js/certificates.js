@@ -54,8 +54,6 @@ function navigate(sectionName) {
 		importfile: 'import-excell.html',
 		speakers: 'speaker-roster.html',
 		certificates: 'certificate.html#generator',
-		// Splitter is now the same page — switch to the splitter tab instead of navigating
-		certificatesplitter: null,
 		checklist: 'checklist.html',
 		documentssubmittedall: 'documents-submitted-all.html',
 		settings: 'main-settings.html',
@@ -64,16 +62,6 @@ function navigate(sectionName) {
 		auditlogs: 'audit-logs.html',
 		announcements: 'announcements.html'
 	};
-	if (sectionName === 'certificatesplitter') {
-		closeMobileSidebar();
-		// If switchPageTab exists (merged page), call it directly; otherwise navigate to splitter hash
-		if (typeof switchPageTab === 'function') {
-			switchPageTab('splitter');
-		} else {
-			window.location.href = 'certificate.html#splitter';
-		}
-		return;
-	}
 	if (routes[sectionName]) {
 		closeMobileSidebar();
 		window.location.href = routes[sectionName];

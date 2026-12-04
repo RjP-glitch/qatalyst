@@ -143,7 +143,7 @@ function renderSubRow(sub) {
     // Edit: pending, review, returned for correction
     const canEdit   = status === 'pending' || status === 'review' || isReturned;
     // Delete: ONLY pending or review — returned/approved all lock it
-    const canDelete = (status === 'pending' || status === 'review') && !isCalendar && !isTuition;
+    const canDelete = (status === 'pending' || status === 'review') && !isCalendar && !isTuition && !isPermit;
 
     const titleArg = JSON.stringify(sub.title || sub.file_name || 'Untitled')
         .replace(/"/g, '&quot;');
@@ -167,8 +167,7 @@ function renderSubRow(sub) {
             title="Manage in School Tuition Fee">
             <i class="fa-solid fa-arrow-up-right-from-square"></i>
         </button>`;
-    } else if (isPermit && canEdit) {
-        // Permit: pending/review/returned → redirect to School Permit tool
+    } else if (isPermit && isReturned) {
         editBtn = `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;"
             onclick="window.location.href='school-portal-permit.html'"
             title="Manage in School Permit">
@@ -188,7 +187,8 @@ function renderSubRow(sub) {
             <i class="fa-solid fa-trash"></i>
         </button>`;
     } else {
-        const lockTitle = isReturned ? 'Returned submissions must be corrected and resubmitted.'
+        const lockTitle = isPermit ? 'Submitted permit applications cannot be deleted.'
+            : isReturned ? 'Returned submissions must be corrected and resubmitted.'
             : isCalendar ? 'Calendar submissions are managed from the Calendar Builder page.'
             : isTuition  ? 'Tuition fee submissions are managed from the Tuition Fee Builder page.'
             : isApproved ? 'Cannot delete an approved submission.'

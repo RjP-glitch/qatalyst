@@ -32,7 +32,7 @@ function error(string $msg, int $code = 400): void {
 }
 
 /**
- * Mirrors JS normaliseName() in certificates-splitter.js:
+ * Mirrors JS normaliseName() in certificates.js:
  * uppercase, transliterate accented chars, strip non-alpha to spaces.
  */
 function phpNormaliseName(string $str): string {

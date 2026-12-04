@@ -11,6 +11,13 @@ const accountType = localStorage.getItem('edu_account_type') || 'portal_user';
 let allApplications   = [];
 let appsSearchTerm     = '';
 let appsStatusFilter   = 'all';
+const permitDraftFields = ['w-school-name', 'w-school-address', 'w-course', 'w-curriculum-year', 'w-app-type', 'w-school-year', 'w-gov-authority'];
+let permitDrafts = [];
+let localPermitDraft = null;
+let activePermitDraft = null;
+let permitDraftBusy = false;
+let permitSubmitting = false;
+let permitDraftDatabase;
 
 // ── Avatar / init helpers (shared boilerplate) ──────────────────────────────────
 function setPortalAvatars(profilePicture, fullNameValue) {
@@ -119,31 +126,190 @@ function parseLevels(raw) {
     } catch { return []; }
 }
 
-function populateSchoolYears(selectId = 'w-school-year', selectedValue = '') {
+function populateSchoolYears(selectId = 'w-school-year', selectedValue = null) {
     const select = document.getElementById(selectId);
     if (!select) return;
-    const normalizedSelected = String(selectedValue || '').replace(/-/g, '–').trim();
-    const currentYear = new Date().getFullYear();
-    select.innerHTML  = '<option value="">— Select School Year —</option>';
-    for (let y = currentYear - 1; y <= currentYear + 1; y++) {
-        const label = `${y}–${y + 1}`;
+    const normalizedSelected = permitYearKey(selectedValue);
+    const currentYear = currentPermitSchoolYearStart();
+    select.innerHTML = '<option value="">Choose school year</option>';
+    for (let y = currentYear; y <= currentYear + 2; y++) {
+        const value = `${y}-${y + 1}`;
         const opt   = document.createElement('option');
-        opt.value       = label;
-        opt.textContent = label;
-        if (normalizedSelected) {
-            opt.selected = label === normalizedSelected;
-        } else if (y === currentYear) {
-            opt.selected = true;
-        }
+        opt.value = value;
+        opt.textContent = `S.Y. ${y}–${y + 1}`;
         select.appendChild(opt);
     }
     if (normalizedSelected && !Array.from(select.options).some(o => o.value === normalizedSelected)) {
         const opt = document.createElement('option');
         opt.value = normalizedSelected;
-        opt.textContent = normalizedSelected;
-        opt.selected = true;
-        select.appendChild(opt);
+        opt.textContent = 'S.Y. ' + normalizedSelected.replace('-', '–');
+        const next = [...select.options].find(option => option.value && option.value > normalizedSelected);
+        select.insertBefore(opt, next ?? null);
     }
+    const current = `${currentYear}-${currentYear + 1}`;
+    select.value = selectedValue === null && !permitYearTaken(current) ? current : normalizedSelected;
+}
+
+function currentPermitSchoolYearStart() {
+    const parts = new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', year: 'numeric', month: 'numeric' }).formatToParts();
+    const year = Number(parts.find(part => part.type === 'year').value);
+    const month = Number(parts.find(part => part.type === 'month').value);
+    return year - (month < 6 ? 1 : 0);
+}
+
+function permitYearKey(year) {
+    return String(year ?? '').trim().replace(/\s*[-–—]\s*/g, '-');
+}
+
+function permitYearTaken(year) {
+    return !!year && allApplications.some(app => permitYearKey(app.school_year) === permitYearKey(year));
+}
+
+function updatePermitYearNotice() {
+    const year = document.getElementById('w-school-year');
+    const taken = permitYearTaken(year.value);
+    const past = year.value && Number(year.value.slice(0, 4)) < currentPermitSchoolYearStart();
+    document.getElementById('permitYearNotice').textContent = past
+        ? 'Choose the current school year or a future school year.'
+        : taken
+        ? 'Your school already submitted a permit for this school year. Choose another school year.'
+        : 'Each school can submit one permit application per school year.';
+    year.setAttribute('aria-invalid', String(!!(taken || past)));
+    return taken || past;
+}
+
+async function accessPermitDraft(mode, operation) {
+    if (!userId) throw new Error('School account unavailable.');
+    permitDraftDatabase ??= new Promise((resolve, reject) => {
+        const request = indexedDB.open('qatalyst-school-permit-drafts', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('drafts');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error('Draft storage is unavailable.'));
+    });
+    let database;
+    try {
+        database = await permitDraftDatabase;
+    } catch (error) {
+        permitDraftDatabase = undefined;
+        throw error;
+    }
+    return new Promise((resolve, reject) => {
+        const transaction = database.transaction('drafts', mode);
+        const request = operation(transaction.objectStore('drafts'), userId);
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onabort = () => reject(transaction.error);
+    });
+}
+
+async function loadLocalPermitDraft() {
+    try {
+        const draft = await accessPermitDraft('readonly', (store, key) => store.get(key));
+        if (draft) localPermitDraft = { ...draft, id: 'local' };
+        renderApplications();
+    } catch { /* Earlier drafts are optional when browser storage is unavailable. */ }
+}
+
+async function clearLocalPermitDraft() {
+    const revision = localPermitDraft?.revision;
+    await accessPermitDraft('readwrite', (store, key) => {
+        const request = store.get(key);
+        request.onsuccess = () => {
+            if (request.result && request.result.revision === revision) store.delete(key);
+        };
+        return request;
+    });
+    localPermitDraft = null;
+}
+
+async function savePermitDraft() {
+    if (permitDraftBusy || permitSubmitting) return;
+    permitDraftBusy = true;
+    const saveButton = document.getElementById('savePermitDraftBtn');
+    saveButton.disabled = true;
+    try {
+        const active = activePermitDraft;
+        const id = active?.id === 'local' || !active ? crypto.randomUUID() : active.id;
+        const isSaved = !!active?.saved;
+        const draft = {
+            fields: Object.fromEntries(permitDraftFields.map(id => [id, document.getElementById(id).value])),
+            step: Number(document.querySelector('.wizard-panel.active')?.id.split('-').pop()) || 1,
+            revision: crypto.randomUUID(),
+            recordChoice: document.querySelector('#permitRecordReview input[type="radio"]:checked')?.value,
+            records: [...selectedPermitRecords],
+            mode: submissionMode,
+            combinedRequirements: [...combinedRequirements],
+        };
+        const files = submissionMode === 'single'
+            ? (combinedFile ? [['combined', combinedFile]] : [])
+            : [...requirementFiles];
+        const form = new FormData();
+        form.append('draft_id', id);
+        if (isSaved) {
+            form.append('existing', '1');
+            form.append('previous_revision', active.revision);
+        }
+        form.append('draft', JSON.stringify(draft));
+        form.append('file_keys', JSON.stringify(files.map(([key]) => key)));
+        files.forEach(([, file]) => form.append('files[]', file));
+        showWizardMsg('info', 'Saving draft…');
+        const res = await fetch(`${PERMIT_API}?action=save_draft`, { method: 'POST', credentials: 'include', body: form });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.message || 'The draft could not be saved.');
+        activePermitDraft = { id, revision: draft.revision, saved: true };
+        if (active?.id === 'local') await clearLocalPermitDraft().catch(() => {});
+        await loadApplications();
+        showWizardMsg('success', 'Draft saved.');
+    } catch (error) {
+        showWizardMsg('error', escHtml(error.message || 'The draft could not be saved. Please try again.'));
+    } finally {
+        saveButton.disabled = false;
+        permitDraftBusy = false;
+    }
+}
+
+async function deleteSavedPermitDraft(button) {
+    const id = button.dataset.draftId;
+    if (permitDraftBusy || !window.confirm('Delete this permit draft and its attachments?')) return;
+    permitDraftBusy = true;
+    try {
+        if (id === 'local') await clearLocalPermitDraft();
+        else {
+            const res = await fetch(`${PERMIT_API}?action=delete_draft`, {
+                method: 'POST', credentials: 'include',
+                headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+            });
+            const data = await res.json();
+            if (!data.success) throw new Error(data.message);
+        }
+        await loadApplications();
+    } catch {
+        alert('The saved draft could not be discarded. Please try again.');
+    } finally {
+        permitDraftBusy = false;
+    }
+}
+
+function restorePermitDraft(draft) {
+    for (const id of permitDraftFields) {
+        const field = document.getElementById(id);
+        if (id === 'w-school-year') populateSchoolYears(id, draft.fields[id] ?? '');
+        else field.value = draft.fields[id] ?? '';
+    }
+    draft.records.forEach(id => selectedPermitRecords.add(id));
+    document.querySelectorAll('#permitRecordReview input[type="radio"]').forEach(input => {
+        input.checked = input.value === draft.recordChoice;
+    });
+    draft.files.forEach(([id, file]) => requirementFiles.set(id, file));
+    combinedFile = draft.combinedFile;
+    draft.combinedRequirements.forEach(id => combinedRequirements.add(id));
+    buildChecklist();
+    setSubmissionMode(draft.mode);
+    let step = updatePermitYearNotice() ? 1 : draft.step;
+    if (step > 2 && getPermitRecordError()) step = 2;
+    if (step > 3 && getPermitAttachmentError()) step = 3;
+    if (step === 4) buildReviewSummary();
+    wizardGoTo(step);
 }
 
 // ── GPR-3 checklist definition (section → items) ────────────────────────────────
@@ -175,6 +341,7 @@ const GPR3_CHECKLIST_FALLBACK = [
         section: 'For New Schools or Schools with Recent Changes',
         always: false,
         appTypes: ['new_school', 'recognition'],
+        requiresRecordReview: true,
         items: [
             { id: 'articles_of_inc',           label: 'Articles of Incorporation & By-Laws — in school\'s name, SEC-registered, stock/non-stock indicated' },
             { id: 'tct',                        label: 'Transfer Certificate of Title (TCT) — in school\'s name, total area adequate' },
@@ -207,136 +374,223 @@ const GPR3_CHECKLIST_FALLBACK = [
 // server-driven definition as soon as loadApplications() resolves.
 let GPR3_CHECKLIST = GPR3_CHECKLIST_FALLBACK;
 
-function buildChecklist() {
-    const appType   = (document.getElementById('w-app-type')?.value || '').trim();
-    const container = document.getElementById('gpr3-checklist');
-    if (!container) return;
+const selectedPermitRecords = new Set();
 
-    container.innerHTML = GPR3_CHECKLIST.map(group => {
-        const show = group.always || (appType && group.appTypes?.includes(appType));
-        if (!show) return '';
-        const items = group.items.map(item => `
-            <label class="checklist-item">
-                <input type="checkbox" class="gpr3-check" id="chk-${item.id}" value="${item.id}">
-                <span class="checklist-label">${item.label}</span>
-            </label>
-        `).join('');
-        return `
-            <div class="checklist-group">
-                <div class="checklist-group-title">${group.section}</div>
-                ${items}
-            </div>
-        `;
-    }).join('');
-
-    container.querySelectorAll('.gpr3-check').forEach(cb => cb.addEventListener('change', updateChecklistProgress));
-    updateChecklistProgress();
+function getPermitChecklistGroups(type, conditionalIds = null) {
+    return GPR3_CHECKLIST.flatMap(group => {
+        if (conditionalIds !== null && group.requiresRecordReview) {
+            if (type === 'new_school') return [group];
+            if (type !== 'recognition' && type !== 'new_course') return [];
+            const items = group.items.filter(item => conditionalIds.includes(item.id));
+            return items.length ? [{ ...group, items }] : [];
+        }
+        return group.always || group.appTypes?.includes(type) ? [group] : [];
+    });
 }
 
-function updateChecklistProgress() {
-    const total   = document.querySelectorAll('.gpr3-check').length;
-    const checked = document.querySelectorAll('.gpr3-check:checked').length;
-    const el      = document.getElementById('checklist-progress');
-    if (el) {
-        el.innerHTML = `<span style="color:${checked === total ? '#16a34a' : '#d97706'};font-weight:700;">${checked}/${total}</span> ready`;
+function getPermitRecordChoices() {
+    const type = document.getElementById('w-app-type').value;
+    if (type !== 'recognition' && type !== 'new_course') return [];
+    return GPR3_CHECKLIST.filter(group => group.requiresRecordReview).flatMap(group => group.items);
+}
+
+function getConditionalRequirementIds() {
+    if (!document.querySelector('#permitRecordReview input[value="selected"]:checked')) return [];
+    return getPermitRecordChoices().filter(item => selectedPermitRecords.has(item.id)).map(item => item.id);
+}
+
+function getPermitRequirementGroups() {
+    return getPermitChecklistGroups(document.getElementById('w-app-type').value, getConditionalRequirementIds());
+}
+
+function renderPermitRequirementGroups(renderItem, groups = getPermitRequirementGroups()) {
+    return groups.map(group =>
+        '<section class="checklist-group"><h3 class="checklist-group-title">' + escHtml(group.section) + '</h3>'
+        + group.items.map(renderItem).join('') + '</section>'
+    ).join('');
+}
+
+function buildChecklist() {
+    const appType = document.getElementById('w-app-type');
+    document.getElementById('permitChecklistAppType').textContent = appType.value ? appType.selectedOptions[0]?.textContent.trim() || '' : '';
+    const records = getPermitRecordChoices();
+    document.getElementById('gpr3-checklist').innerHTML = renderPermitRequirementGroups(item =>
+        '<p class="checklist-item">' + escHtml(item.label) + '</p>', getPermitChecklistGroups(appType.value, [])
+    );
+    document.getElementById('permitRecordReview').classList.toggle('hidden', records.length === 0);
+    document.getElementById('permitRecordChoices').innerHTML = records.map(item => `
+        <label class="checklist-item">
+            <input type="checkbox" value="${escHtml(item.id)}" ${selectedPermitRecords.has(item.id) ? 'checked' : ''}>
+            <span>${escHtml(item.label)}</span>
+        </label>
+    `).join('');
+    updatePermitRecordReview();
+}
+
+function updatePermitRecordReview(event) {
+    const input = event?.target;
+    if (input?.type === 'checkbox') {
+        if (input.checked) selectedPermitRecords.add(input.value);
+        else selectedPermitRecords.delete(input.value);
     }
+    const showChoices = document.querySelector('#permitRecordReview input[value="selected"]:checked');
+    document.getElementById('permitRecordChoices').classList.toggle('hidden', !showChoices);
+    renderSelectedFiles();
+}
+
+function getPermitRecordError() {
+    if (!getPermitRecordChoices().length) return '';
+    const choice = document.querySelector('#permitRecordReview input[type="radio"]:checked');
+    if (!choice) return 'Tell us whether any school records apply to this application.';
+    if (choice.value === 'selected' && !getConditionalRequirementIds().length) return 'Select the school records that apply.';
+    return '';
+}
+
+let submissionMode = 'multiple';
+const requirementFiles = new Map();
+let combinedFile = null;
+const combinedRequirements = new Set();
+
+function getPermitRequirements() {
+    return getPermitRequirementGroups().flatMap(group => group.items);
 }
 
 function getChecklistData() {
-    const result = {};
-    document.querySelectorAll('.gpr3-check').forEach(cb => { result[cb.value] = cb.checked; });
-    return result;
+    return Object.fromEntries(getPermitRequirements().map(({ id }) => [
+        id, submissionMode === 'multiple' ? requirementFiles.has(id) : !!combinedFile && combinedRequirements.has(id),
+    ]));
 }
-
-// ── Submission mode (single combined file vs multiple files) ───────────────────
-let submissionMode  = 'multiple'; // 'multiple' | 'single'
-let selectedFiles   = [];          // [{file, label}]
-let editingBatchId  = null;        // set when editing an existing application
 
 function setSubmissionMode(mode) {
     submissionMode = mode;
-    document.getElementById('modeMultipleBtn')?.classList.toggle('mode-active', mode === 'multiple');
-    document.getElementById('modeSingleBtn')?.classList.toggle('mode-active', mode === 'single');
-    document.getElementById('multiFileZone')?.classList.toggle('hidden', mode !== 'multiple');
-    document.getElementById('singleFileZone')?.classList.toggle('hidden', mode !== 'single');
-    selectedFiles = [];
+    for (const [id, active] of [['modeMultipleBtn', mode === 'multiple'], ['modeSingleBtn', mode === 'single']]) {
+        const button = document.getElementById(id);
+        button.classList.toggle('mode-active', active);
+        button.setAttribute('aria-pressed', String(active));
+    }
+    document.getElementById('multiFileZone').classList.toggle('hidden', mode !== 'multiple');
+    document.getElementById('singleFileZone').classList.toggle('hidden', mode !== 'single');
     renderSelectedFiles();
-    const singleInput = document.getElementById('file-permit-single');
-    if (singleInput) singleInput.value = '';
 }
 
-function handleMultiFileSelect(input) {
-    const files = Array.from(input.files || []);
-    for (const file of files) {
-        if (file.size > 10 * 1024 * 1024) {
-            showWizardMsg('error', `"${file.name}" is too large. Maximum size is 10MB per file.`);
-            continue;
-        }
-        if (selectedFiles.length >= 20) {
-            showWizardMsg('error', 'Maximum of 20 files per application.');
-            break;
-        }
-        selectedFiles.push({ file, label: '' });
-    }
-    input.value = '';
-    renderSelectedFiles();
+function getPermitFileError(file) {
+    if (!/.(pdf|docx?|jpe?g|png)$/i.test(file.name)) return 'Choose a PDF, DOC, DOCX, JPG or PNG file.';
+    if (file.size > 10 * 1024 * 1024) return 'Maximum size is 10 MB per file.';
+    return '';
 }
 
 function handleSingleFileSelect(input) {
     const file = input.files?.[0];
+    input.value = '';
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-        showWizardMsg('error', 'File is too large. Maximum size is 10MB.');
-        input.value = '';
-        return;
-    }
-    selectedFiles = [{ file, label: '' }];
+    const error = getPermitFileError(file);
+    if (error) { showWizardMsg('error', error); return; }
+    combinedFile = file;
+    combinedRequirements.clear();
     renderSelectedFiles();
 }
 
-function removeSelectedFile(index) {
-    selectedFiles.splice(index, 1);
-    renderSelectedFiles();
-    if (submissionMode === 'single') {
-        const singleInput = document.getElementById('file-permit-single');
-        if (singleInput) singleInput.value = '';
+function confirmCombinedRequirement(event) {
+    const checkbox = event.target;
+    if (!combinedFile || !getPermitRequirements().some(item => item.id === checkbox.value)) return;
+    if (checkbox.checked) combinedRequirements.add(checkbox.value);
+    else combinedRequirements.delete(checkbox.value);
+}
+
+function openPermitFile(file) {
+    if (!file) return;
+    const extension = file.name.split('.').pop().toLowerCase();
+    const previewTypes = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+    const mime = previewTypes[extension];
+    const url = URL.createObjectURL(file.slice(0, file.size, mime || 'application/octet-stream'));
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    if (!mime) link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function handleRequirementUploadClick(event) {
+    const button = event.target.closest('button[data-file-action]');
+    if (!button) return;
+    const row = button.closest('[data-requirement]');
+    const id = row.dataset.requirement;
+    if (button.dataset.fileAction === 'select') row.querySelector('input[type="file"]').click();
+    if (button.dataset.fileAction === 'preview') openPermitFile(requirementFiles.get(id));
+    if (button.dataset.fileAction === 'remove') {
+        requirementFiles.delete(id);
+        renderSelectedFiles();
     }
 }
 
-function updateFileLabel(index, value) {
-    if (selectedFiles[index]) selectedFiles[index].label = value;
+function handleRequirementUploadChange(event) {
+    const control = event.target;
+    const id = control.closest('[data-requirement]')?.dataset.requirement;
+    const requirements = getPermitRequirements();
+    if (!requirements.some(item => item.id === id)) return;
+    if (control.type === 'file') {
+        const file = control.files?.[0];
+        control.value = '';
+        if (!file) return;
+        const error = getPermitFileError(file);
+        if (error) { showWizardMsg('error', error); return; }
+        if (!requirementFiles.has(id) && requirements.filter(item => requirementFiles.has(item.id)).length >= 20) {
+            showWizardMsg('error', 'You can attach up to 20 separate files. Use One Combined File if you need to include more documents.');
+            return;
+        }
+        requirementFiles.set(id, file);
+    } else {
+        const destination = control.value;
+        if (!requirements.some(item => item.id === destination) || requirementFiles.has(destination) || !requirementFiles.has(id)) return;
+        requirementFiles.set(destination, requirementFiles.get(id));
+        requirementFiles.delete(id);
+    }
+    renderSelectedFiles();
 }
 
 function renderSelectedFiles() {
-    const container = document.getElementById('selected-files-list');
-    if (!container) return;
-
-    if (selectedFiles.length === 0) {
-        container.innerHTML = '';
-        container.classList.add('hidden');
-        return;
-    }
-    container.classList.remove('hidden');
-
-    container.innerHTML = selectedFiles.map((entry, i) => `
-        <div class="selected-file-row">
-            <i class="fa-solid fa-file-check" style="color:#16a34a;"></i>
-            <div class="selected-file-info">
-                <div class="selected-file-name">${escHtml(entry.file.name)}</div>
-                <div class="selected-file-size">${(entry.file.size / 1024).toFixed(1)} KB</div>
-            </div>
-            ${submissionMode === 'multiple' ? `
-                <input type="text" class="selected-file-label-input" placeholder="Label (e.g. Board Resolution)"
-                    value="${escHtml(entry.label)}" oninput="updateFileLabel(${i}, this.value)">
-            ` : ''}
-            <button class="btn btn-outline selected-file-remove" onclick="removeSelectedFile(${i})" title="Remove">
-                <i class="fa-solid fa-xmark"></i>
-            </button>
-        </div>
-    `).join('');
+    const requirements = getPermitRequirements();
+    const destinations = requirements.filter(item => !requirementFiles.has(item.id)).map(item =>
+        '<option value="' + escHtml(item.id) + '">' + escHtml(item.label) + '</option>'
+    ).join('');
+    document.getElementById('permitRequirementUploads').innerHTML = renderPermitRequirementGroups(item => {
+        const file = requirementFiles.get(item.id);
+        const label = escHtml(item.label);
+        const fileName = file ? escHtml(file.name) : '';
+        return '<div class="permit-requirement-upload" data-requirement="' + escHtml(item.id) + '">'
+            + '<div class="permit-requirement-details"><strong>' + label + '</strong>'
+            + '<span class="' + (file ? 'permit-file-attached' : 'permit-file-missing') + '">' + (fileName || 'Missing') + '</span></div>'
+            + '<div class="permit-requirement-actions"><input type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hidden>'
+            + '<button type="button" class="btn btn-outline" data-file-action="select" aria-label="' + (file ? 'Replace ' : 'Upload ') + label + '">' + (file ? 'Replace' : 'Upload') + '</button>'
+            + (file ? '<button type="button" class="btn btn-outline" data-file-action="preview" aria-label="Open ' + fileName + '">' + (/.docx?$/i.test(file.name) ? 'Download' : 'Preview') + '</button>'
+                + '<button type="button" class="btn btn-outline" data-file-action="remove" aria-label="Remove ' + fileName + '">Remove</button>'
+                + (destinations ? '<select aria-label="Move ' + fileName + ' to another requirement"><option value="">Move to…</option>' + destinations + '</select>' : '') : '')
+            + '</div></div>';
+    });
+    const showCombined = submissionMode === 'single' && !!combinedFile;
+    const files = document.getElementById('selected-files-list');
+    files.classList.toggle('hidden', !showCombined);
+    files.innerHTML = showCombined
+        ? '<div class="selected-file-row"><span class="selected-file-name">' + escHtml(combinedFile.name) + '</span>'
+            + '<button type="button" class="btn btn-outline" onclick="openPermitFile(combinedFile)">Open file</button>'
+            + '<button type="button" class="btn btn-outline" onclick="removeCombinedFile()">Remove</button></div>' : '';
+    const checklist = document.getElementById('permitCombinedChecklist');
+    checklist.classList.toggle('hidden', !showCombined);
+    checklist.innerHTML = showCombined
+        ? '<p class="checklist-intro">Confirm the requirements included in this file.</p>' + renderPermitRequirementGroups(item =>
+            '<label class="checklist-item"><input type="checkbox" value="' + escHtml(item.id) + '"'
+            + (combinedRequirements.has(item.id) ? ' checked' : '') + '> <span>' + escHtml(item.label) + '</span></label>'
+        ) : '';
 }
 
-// ── Wizard navigation ────────────────────────────────────────────────────────────
+function removeCombinedFile() {
+    combinedFile = null;
+    combinedRequirements.clear();
+    renderSelectedFiles();
+}
+
 function wizardGoTo(step) {
     [1,2,3,4].forEach(n => {
         document.getElementById(`wpanel-${n}`)?.classList.toggle('active', n === step);
@@ -370,29 +624,29 @@ function wizardNext(fromStep) {
             const el = document.getElementById(id);
             if (!el?.value.trim()) { showWizardMsg('error', msg); return; }
         }
+        if (updatePermitYearNotice()) return;
         buildChecklist();
         wizardGoTo(2);
     } else if (fromStep === 2) {
-        const total   = document.querySelectorAll('.gpr3-check').length;
-        const checked = document.querySelectorAll('.gpr3-check:checked').length;
-        if (total > 0 && checked === 0) {
-            showWizardMsg('error', 'Please check at least one requirement before proceeding.');
-            return;
-        }
+        const error = getPermitRecordError();
+        if (error) { showWizardMsg('error', error); return; }
+        renderSelectedFiles();
         wizardGoTo(3);
     } else if (fromStep === 3) {
-        if (selectedFiles.length === 0) {
-            showWizardMsg('error', submissionMode === 'single'
-                ? 'Please select your combined file to upload.'
-                : 'Please select at least one file to upload.');
-            return;
-        }
+        const error = getPermitAttachmentError();
+        if (error) { showWizardMsg('error', error); return; }
         buildReviewSummary();
         wizardGoTo(4);
     }
 }
 
 function wizardBack(fromStep) { wizardGoTo(fromStep - 1); }
+
+function getPermitAttachmentError() {
+    if (submissionMode === 'single' && !combinedFile) return 'Select your combined file first.';
+    if (Object.values(getChecklistData()).some(Boolean)) return '';
+    return submissionMode === 'single' ? 'Confirm at least one requirement included in the file.' : 'Attach a file to at least one requirement.';
+}
 
 function showWizardMsg(type, html) {
     const el = document.getElementById('wizardMsg');
@@ -422,14 +676,16 @@ function buildReviewSummary() {
     const container = document.getElementById('review-summary');
     if (!container) return;
 
-    const filesList = selectedFiles.map(entry => `
-        <div class="review-file-row">
-            <i class="fa-solid fa-file"></i>
-            <span>${escHtml(entry.file.name)}</span>
-            ${entry.label ? `<span class="review-file-label-tag">${escHtml(entry.label)}</span>` : ''}
-            <span class="review-file-size">${(entry.file.size/1024).toFixed(1)} KB</span>
-        </div>
-    `).join('');
+    const filesList = getPermitRequirements().map(item => {
+        const fileName = checkData[item.id] && (submissionMode === 'single' ? combinedFile.name : requirementFiles.get(item.id).name);
+        return `<div class="review-file-row permit-requirement-review">
+            <span>${escHtml(item.label)}</span>
+            <span class="${fileName ? 'permit-file-attached' : 'permit-file-missing'}">${fileName ? escHtml(fileName) : 'Missing'}</span>
+        </div>`;
+    }).join('') + getPermitRecordChoices().filter(item => !Object.hasOwn(checkData, item.id)).map(item => `
+        <div class="review-file-row permit-requirement-review">
+            <span>${escHtml(item.label)}</span><span>Not applicable</span>
+        </div>`).join('');
 
     container.innerHTML = `
         <div class="review-row"><span class="review-key">School Name</span><span class="review-val">${escHtml(schoolName)}</span></div>
@@ -442,12 +698,12 @@ function buildReviewSummary() {
         <div class="review-row">
             <span class="review-key">Checklist</span>
             <span class="review-val">
-                <span style="color:#16a34a;font-weight:700;">${ready} ready</span>
-                ${missing > 0 ? `<span style="color:#d97706;font-weight:600;margin-left:8px;">${missing} not yet prepared</span>` : ''}
+                <span class="permit-file-attached">${ready} ${submissionMode === 'single' ? 'confirmed' : 'attached'}</span>
+                ${missing > 0 ? `<span class="permit-file-missing"> · ${missing} missing</span>` : ''}
             </span>
         </div>
         <div class="review-row">
-            <span class="review-key">${submissionMode === 'single' ? 'Combined File' : `Files (${selectedFiles.length})`}</span>
+            <span class="review-key">Requirement files</span>
             <span class="review-val"><div class="review-files-list">${filesList}</div></span>
         </div>
     `;
@@ -455,10 +711,16 @@ function buildReviewSummary() {
 
 // ── Final submit ─────────────────────────────────────────────────────────────────
 async function submitPermitWizard() {
-    if (selectedFiles.length === 0) { showWizardMsg('error', 'No file selected.'); return; }
+    if (permitDraftBusy || permitSubmitting) return;
+    const recordError = getPermitRecordError();
+    if (recordError) { wizardGoTo(2); showWizardMsg('error', recordError); return; }
+    const attachmentError = getPermitAttachmentError();
+    if (attachmentError) { wizardGoTo(3); showWizardMsg('error', attachmentError); return; }
     const schoolYear = document.getElementById('w-school-year')?.value || '';
     if (!schoolYear) { showWizardMsg('error', 'School year is missing.'); return; }
+    if (updatePermitYearNotice()) { wizardGoTo(1); return; }
 
+    permitSubmitting = true;
     const btn = document.getElementById('submitPermitBtn');
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Submitting…'; }
     showWizardMsg('info', '<i class="fa-solid fa-spinner fa-spin"></i> Submitting your permit application…');
@@ -474,18 +736,27 @@ async function submitPermitWizard() {
         app_type:        appTypeEl?.value || '',
         app_type_label:  appTypeText,
         gov_authority:   document.getElementById('w-gov-authority')?.value  || '',
+        submission_mode: submissionMode,
+        conditional_requirement_ids: getConditionalRequirementIds(),
         checklist:       getChecklistData(),
     };
 
     const fd = new FormData();
     if (submissionMode === 'single') {
-        fd.append('file', selectedFiles[0].file);
+        fd.append('file', combinedFile);
     } else {
-        selectedFiles.forEach(entry => fd.append('files[]', entry.file));
-        fd.append('file_labels', JSON.stringify(selectedFiles.map(e => e.label || '')));
+        const attached = getPermitRequirements().filter(item => requirementFiles.has(item.id));
+        attached.forEach(item => fd.append('files[]', requirementFiles.get(item.id)));
+        fd.append('file_requirement_ids', JSON.stringify(attached.map(item => item.id)));
+        fd.append('file_labels', JSON.stringify(attached.map(item => item.label)));
     }
     fd.append('school_year', schoolYear);
     fd.append('permit_meta', JSON.stringify(metadata));
+    const submittedDraft = activePermitDraft;
+    if (submittedDraft?.saved) {
+        fd.append('draft_id', submittedDraft.id);
+        fd.append('draft_revision', submittedDraft.revision);
+    }
 
     try {
         const res  = await fetch(`${PERMIT_API}?action=upload`, {
@@ -494,40 +765,49 @@ async function submitPermitWizard() {
         const data = await res.json();
 
         if (!data.success) {
-            showWizardMsg('error', data.message || 'Submission failed. Please try again.');
+            showWizardMsg('error', escHtml(data.message || 'Submission failed. Please try again.'));
+            if (res.status === 409) await loadApplications();
             if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Submit to SDO'; }
             return;
         }
 
+        if (submittedDraft?.id === 'local') await clearLocalPermitDraft().catch(() => {});
+        if (appsStatusFilter === 'draft') {
+            appsStatusFilter = 'all';
+            document.getElementById('permitAppsStatusFilter').value = 'all';
+        }
         showWizardMsg('success', '<i class="fa-solid fa-check-circle"></i> School Permit application submitted successfully!');
-        setTimeout(() => {
-            resetWizard();
-            showAppsView();
-            loadApplications();
-        }, 1800);
+        await loadApplications();
+        showAppsView();
+        resetWizard();
 
     } catch {
         showWizardMsg('error', 'Connection error. Please check your internet and try again.');
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Submit to SDO'; }
+    } finally {
+        permitSubmitting = false;
     }
 }
 
 function resetWizard() {
-    editingBatchId = null;
-    selectedFiles  = [];
-    submissionMode = 'multiple';
+    activePermitDraft = null;
+    requirementFiles.clear();
+    selectedPermitRecords.clear();
+    document.querySelectorAll('#permitRecordReview input').forEach(input => { input.checked = false; });
+    combinedFile = null;
+    combinedRequirements.clear();
     ['w-school-name','w-school-address','w-course','w-curriculum-year','w-gov-authority'].forEach(id => {
         const el = document.getElementById(id); if (el) el.value = '';
     });
     const appTypeEl = document.getElementById('w-app-type');
     if (appTypeEl) appTypeEl.value = '';
-    const existingBox = document.getElementById('existingFilesBox');
-    if (existingBox) { existingBox.innerHTML = ''; existingBox.classList.add('hidden'); }
-    renderSelectedFiles();
     setSubmissionMode('multiple');
     wizardGoTo(1);
     const submitBtn = document.getElementById('submitPermitBtn');
-    if (submitBtn) submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Submit to SDO';
+    if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Submit to SDO';
+    }
 }
 
 // ── View switching: applications list ↔ wizard ──────────────────────────────────
@@ -541,12 +821,49 @@ function showAppsView() {
     setPermitBuilderOpen(false);
 }
 
-async function showWizardView() {
-    setPermitBuilderOpen(true);
-    if (!editingBatchId) {
+function closePermitWizard() {
+    if (permitDraftBusy || permitSubmitting) return;
+    showAppsView();
+    resetWizard();
+}
+
+async function showWizardView(draftId = '') {
+    if (permitDraftBusy || permitSubmitting) return;
+    permitDraftBusy = true;
+    try {
+        let draft = null;
+        if (draftId === 'local') draft = localPermitDraft;
+        else if (draftId) {
+            const saved = permitDrafts.find(item => item.id === draftId);
+            if (!saved) throw new Error('This draft is no longer available.');
+            const attachments = await Promise.all(saved.attachments.map(async attachment => {
+                const query = new URLSearchParams({ action: 'draft_file', id: draftId, key: attachment.key, revision: saved.revision });
+                const res = await fetch(`${PERMIT_API}?${query}`, { credentials: 'include', cache: 'no-store' });
+                if (!res.ok || res.headers.get('Content-Type')?.split(';')[0] !== 'application/octet-stream') {
+                    throw new Error('A saved attachment could not be opened. Refresh the list and try again.');
+                }
+                return [attachment.key, new File([await res.blob()], attachment.name)];
+            }));
+            const combined = saved.mode === 'single' ? attachments[0]?.[1] ?? null : null;
+            draft = { ...saved, saved: true, combinedFile: combined, files: saved.mode === 'multiple' ? attachments : [] };
+        }
+        if (draftId && !draft) throw new Error('This draft is no longer available.');
         resetWizard();
-        await autoFillFromDashboard();
         populateSchoolYears('w-school-year');
+        if (draft) {
+            activePermitDraft = { id: draft.id, revision: draft.revision, saved: draft.saved };
+            restorePermitDraft(draft);
+        }
+        else await autoFillFromDashboard();
+        updatePermitYearNotice();
+        setPermitBuilderOpen(true);
+        wizardGoTo(Number(document.querySelector('.wizard-panel.active')?.id.split('-').pop()) || 1);
+    } catch (error) {
+        const message = document.getElementById('permitAppsNotice');
+        message.textContent = error.message || 'The draft could not be opened.';
+        message.hidden = false;
+    } finally {
+        permitDraftBusy = false;
     }
 }
 
@@ -570,8 +887,6 @@ async function autoFillFromDashboard() {
             const currEl = document.getElementById('w-curriculum-year');
             if (currEl && levels.length) currEl.value = levels.map(l => LEVEL_CURRICULUM[l] || l).join('; ');
 
-            const appTypeEl = document.getElementById('w-app-type');
-            if (appTypeEl) appTypeEl.value = 'recognition';
         }
     } catch { /* Non-fatal — user can fill manually */ }
 }
@@ -588,13 +903,18 @@ async function loadApplications() {
             throw new Error(data.message || 'Failed to load applications.');
         }
         allApplications = Array.isArray(data.data?.applications) ? data.data.applications : [];
+        permitDrafts = Array.isArray(data.data?.drafts) ? data.data.drafts : [];
+        document.getElementById('permitAppsNotice').hidden = true;
         const remoteChecklist = data.data?.checklist_definition;
         if (Array.isArray(remoteChecklist) && remoteChecklist.length) {
             GPR3_CHECKLIST = remoteChecklist;
-            if (document.getElementById('wizardView')?.classList.contains('active')) buildChecklist();
+            if (document.getElementById('wizardView')?.classList.contains('active')) {
+                buildChecklist();
+                if (document.getElementById('wpanel-4')?.classList.contains('active')) buildReviewSummary();
+            }
         }
         renderApplications();
-        syncCreateNewButtonState();
+        updatePermitYearNotice();
     } catch (err) {
         if (content) content.innerHTML = `<div class="saved-docs-empty"><i class="fa-solid fa-triangle-exclamation"></i><p>${escHtml(err.message || 'Could not load applications.')}</p></div>`;
     } finally {
@@ -626,11 +946,46 @@ function appStatusMeta(status) {
     }
 }
 
+function renderPermitDraftCard(draft) {
+    const { fields } = draft;
+    const title = fields['w-course'] || 'School Permit Application';
+    const year = fields['w-school-year'];
+    const count = draft.attachments?.length ?? (draft.mode === 'single' ? Number(!!draft.combinedFile) : draft.files.length);
+    return `
+        <div class="saved-doc-card">
+            <div class="sdc-header">
+                <div class="sdc-icon-wrap"><i class="fa-solid fa-file-shield" aria-hidden="true"></i></div>
+                <div class="sdc-title-block">
+                    <div class="sdc-card-focus">${escHtml(title)}</div>
+                    <div class="sdc-card-context">
+                        <span class="sdc-status-badge sdc-draft-status">Draft</span>
+                        ${year ? `<span class="sdc-year-tag">S.Y. ${escHtml(year)}</span>` : ''}
+                    </div>
+                </div>
+                <button type="button" class="btn btn-outline permit-draft-delete" data-draft-id="${escHtml(draft.id)}"
+                    onclick="deleteSavedPermitDraft(this)" title="Delete draft" aria-label="Delete draft">
+                    <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="sdc-meta">${draft.updated_at ? `Last updated ${formatDate(draft.updated_at)} · ` : 'Saved in this browser · '}${count} attachment${count === 1 ? '' : 's'}</div>
+            <div class="sdc-actions">
+                <button type="button" class="btn sdc-open-btn" data-draft-id="${escHtml(draft.id)}" onclick="showWizardView(this.dataset.draftId)">
+                    <i class="fa-solid fa-pen" aria-hidden="true"></i> Open Builder
+                </button>
+            </div>
+        </div>`;
+}
+
 function renderApplications() {
     const content = document.getElementById('appsContent');
     if (!content) return;
 
     let apps = allApplications;
+    let drafts = localPermitDraft ? [localPermitDraft, ...permitDrafts] : permitDrafts;
+    if (!['all', 'draft'].includes(appsStatusFilter)) drafts = [];
+    if (appsSearchTerm) drafts = drafts.filter(draft =>
+        ['School Permit Application', 'Draft', ...Object.values(draft.fields)].some(value => value.toLowerCase().includes(appsSearchTerm))
+    );
     if (appsStatusFilter !== 'all') apps = apps.filter(a => a.status === appsStatusFilter);
     if (appsSearchTerm) {
         apps = apps.filter(a =>
@@ -640,17 +995,18 @@ function renderApplications() {
         );
     }
 
-    if (apps.length === 0) {
+    if (apps.length === 0 && drafts.length === 0) {
+        const hasAny = allApplications.length || permitDrafts.length || localPermitDraft;
         content.innerHTML = `<div class="saved-docs-empty">
-            <i class="fa-solid ${allApplications.length === 0 ? 'fa-file-shield' : 'fa-magnifying-glass'}" aria-hidden="true"></i>
-            <p>${allApplications.length === 0 ? 'No permit applications yet. Click <strong>New Permit Application</strong> to get started.' : 'No applications match your filters.'}</p>
+            <i class="fa-solid ${hasAny ? 'fa-magnifying-glass' : 'fa-file-shield'}" aria-hidden="true"></i>
+            <p>${hasAny ? 'No applications match your filters.' : 'No permit applications yet. Click <strong>New Permit Application</strong> to get started.'}</p>
         </div>`;
         return;
     }
 
-    content.innerHTML = `<div class="saved-docs-grid">${apps.map(app => {
+    content.innerHTML = `<div class="saved-docs-grid">${drafts.map(renderPermitDraftCard).join('')}${apps.map(app => {
         const meta = appStatusMeta(app.status);
-        const canEdit   = ['pending', 'review', 'returned'].includes(app.status);
+        const canEdit = app.can_correct === true;
         const fileCount = app.files.length;
         const modeLabel = app.submission_mode === 'single' ? 'Combined file' : `${fileCount} file${fileCount !== 1 ? 's' : ''}`;
         const focusLabel = String(app.course || '').trim() || app.app_type_label || 'Permit Application';
@@ -686,14 +1042,10 @@ function renderApplications() {
                 <div class="sdc-actions">
                     ${canEdit ? `
                         <button class="btn sdc-open-btn" onclick="openManageModal('${app.batch_id}')">
-                            <i class="fa-solid fa-pen"></i> Manage
+                            <i class="fa-solid fa-pen"></i> Correct Application
                         </button>
-                        ${['pending', 'review'].includes(app.status) ? `
-                            <button class="btn" style="padding:6px 12px;font-size:12px;background:#fef2f2;color:#dc2626;" onclick="openDeleteApp('${app.batch_id}', '${escHtml(app.school_name || 'this application')}')">
-                                <i class="fa-solid fa-trash"></i> Delete
-                            </button>` : ''}
                     ` : `
-                        <span style="font-size:12px;color:#9ca3af;">Locked — already ${escHtml(app.status)}</span>
+                        <span class="permit-readonly"><i class="fa-solid fa-lock" aria-hidden="true"></i> ${['pending', 'review'].includes(app.status) ? 'Read-only during SDO review' : 'Read-only application'}</span>
                     `}
                 </div>
             </div>
@@ -701,145 +1053,251 @@ function renderApplications() {
     }).join('')}</div>`;
 }
 
-function syncCreateNewButtonState() {
-    const btn = document.getElementById('btnNewApplication');
-    if (btn) { btn.disabled = false; btn.style.opacity = ''; btn.style.cursor = ''; }
-}
-
 // ── Manage Application modal ────────────────────────────────────────────────────
 let manageBatchId      = null;
-let manageNewFiles      = []; // [{file, label}] — new files queued to add on Save
+let manageNewFiles = [];
+let manageFileRequirements = {};
+const manageRecordIds = new Set();
+const manageConfirmed = new Set();
 
-function buildManageChecklist(appType, selected = {}) {
-    const container = document.getElementById('m-gpr3-checklist');
-    if (!container) return;
-
-    container.innerHTML = GPR3_CHECKLIST.map(group => {
-        const show = group.always || (appType && group.appTypes?.includes(appType));
-        if (!show) return '';
-        const items = group.items.map(item => `
-            <label class="checklist-item">
-                <input type="checkbox" class="m-gpr3-check" id="m-chk-${item.id}" value="${item.id}" ${selected[item.id] ? 'checked' : ''}>
-                <span class="checklist-label">${item.label}</span>
-            </label>
-        `).join('');
-        return `
-            <div class="checklist-group">
-                <div class="checklist-group-title">${group.section}</div>
-                ${items}
-            </div>
-        `;
-    }).join('');
-
-    container.querySelectorAll('.m-gpr3-check').forEach(cb => cb.addEventListener('change', updateManageChecklistProgress));
-    updateManageChecklistProgress();
+function getManageRequirements() {
+    const type = document.getElementById('m-app-type').value;
+    return getPermitChecklistGroups(type, [...manageRecordIds]).flatMap(group => group.items);
 }
 
-function updateManageChecklistProgress() {
-    const total   = document.querySelectorAll('.m-gpr3-check').length;
-    const checked = document.querySelectorAll('.m-gpr3-check:checked').length;
-    const el      = document.getElementById('m-checklist-progress');
-    if (el) {
-        el.innerHTML = total
-            ? `<span style="color:${checked === total ? '#16a34a' : '#d97706'};font-weight:700;">${checked}/${total}</span> ready`
-            : '';
-    }
+function isManageCombinedFile(file) {
+    return file.is_combined === true;
 }
 
 function getManageChecklistData() {
-    const result = {};
-    document.querySelectorAll('.m-gpr3-check').forEach(cb => { result[cb.value] = cb.checked; });
-    return result;
+    const app = allApplications.find(item => item.batch_id === manageBatchId);
+    const attached = new Set([
+        ...Object.values(manageFileRequirements),
+        ...manageNewFiles.map(entry => entry.requirement),
+    ]);
+    return Object.fromEntries(getManageRequirements().map(({ id }) => [
+        id, attached.has(id) || (!!app?.files.some(isManageCombinedFile) && manageConfirmed.has(id)),
+    ]));
+}
+
+function manageRequirementOptions(selected, replaceId = 0) {
+    const assigned = new Set(Object.entries(manageFileRequirements).filter(([id]) => Number(id) !== replaceId).map(([, requirement]) => requirement));
+    manageNewFiles.forEach(entry => { if (!replaceId || entry.replaceId !== replaceId) assigned.add(entry.requirement); });
+    return getManageRequirements().filter(item => !assigned.has(item.id) || item.id === selected).map(item =>
+        '<option value="' + escHtml(item.id) + '"' + (item.id === selected ? ' selected' : '') + '>' + escHtml(item.label) + '</option>'
+    ).join('');
+}
+
+function buildManageChecklist() {
+    const app = allApplications.find(item => item.batch_id === manageBatchId);
+    const hasCombined = app?.files.some(isManageCombinedFile);
+    const checked = getManageChecklistData();
+    const rows = getManageRequirements();
+    document.getElementById('m-gpr3-checklist').innerHTML = rows.map(item => {
+        const label = escHtml(item.label);
+        if (hasCombined) {
+            return '<label class="checklist-item"><input type="checkbox" value="' + escHtml(item.id) + '"'
+                + (manageConfirmed.has(item.id) ? ' checked' : '') + '> <span>' + label + '</span></label>';
+        }
+        return '<p class="checklist-item"><span>' + label + '</span><strong class="'
+            + (checked[item.id] ? 'permit-file-attached">Attached' : 'permit-file-missing">Missing') + '</strong></p>';
+    }).join('');
+    updateManageChecklistProgress(checked, hasCombined);
+    document.getElementById('manageNewRequirement').innerHTML = '<option value="">Choose a requirement</option>' + manageRequirementOptions('');
+}
+
+function updateManageChecklistProgress(checklist, hasCombined) {
+    const entries = Object.values(checklist);
+    const ready = entries.filter(Boolean).length;
+    document.getElementById('m-checklist-progress').textContent = ready + '/' + entries.length + (hasCombined ? ' reported ready' : ' attached');
+}
+
+function updateManageCombinedChecklist(event) {
+    const input = event.target;
+    if (input.type !== 'checkbox') return;
+    if (input.checked) manageConfirmed.add(input.value);
+    else manageConfirmed.delete(input.value);
+    updateManageChecklistProgress(getManageChecklistData(), true);
+}
+
+function showManageRecordChoices() {
+    const type = document.getElementById('m-app-type').value;
+    const choices = type === 'new_school' || !type ? [] : GPR3_CHECKLIST.filter(group => group.requiresRecordReview).flatMap(group => group.items);
+    document.getElementById('managePermitRecords').classList.toggle('hidden', choices.length === 0);
+    document.getElementById('managePermitRecordChoices').innerHTML = choices.map(item =>
+        '<label class="checklist-item"><input type="checkbox" value="' + escHtml(item.id) + '"' + (manageRecordIds.has(item.id) ? ' checked' : '') + '><span>'
+        + escHtml(item.label) + '</span></label>'
+    ).join('');
+    updateManageRecordNotice();
+    refreshManageAttachments();
+}
+
+function updateManageRecordNotice() {
+    const records = document.getElementById('managePermitRecords');
+    const confirmation = document.getElementById('managePermitRecordConfirmation');
+    document.getElementById('manageRecordNotice').hidden = records.classList.contains('hidden')
+        || confirmation.classList.contains('hidden') || document.getElementById('managePermitRecordsReviewed').checked;
+}
+
+function focusManageRecordReview() {
+    const records = document.getElementById('managePermitRecords');
+    records.scrollIntoView({ block: 'start' });
+    records.querySelector('input').focus({ preventScroll: true });
+}
+
+function updateManageRecordChoices() {
+    manageRecordIds.clear();
+    document.querySelectorAll('#managePermitRecordChoices input:checked').forEach(input => manageRecordIds.add(input.value));
+    refreshManageAttachments();
+}
+
+function refreshManageAttachments() {
+    const app = allApplications.find(item => item.batch_id === manageBatchId);
+    if (!app) return;
+    buildManageChecklist();
+    renderManageExistingFiles(app);
+    renderManageNewFiles();
 }
 
 function renderManageExistingFiles(app) {
-    const box = document.getElementById('manageExistingFiles');
-    if (!box) return;
-    if (!app.files.length) {
-        box.innerHTML = `<p style="font-size:12px;color:#9ca3af;margin:0;">No files on this application yet.</p>`;
-        return;
-    }
-    box.innerHTML = app.files.map(f => `
-        <div class="existing-file-row">
-            <i class="fa-solid fa-file-circle-check" style="color:#2456a4;"></i>
-            <a href="${API_BASE}/school-portal-permit-view.php?id=${f.id}" target="_blank" rel="noopener">${escHtml(f.file_name)}</a>
-            ${f.requirement_label ? `<span class="review-file-label-tag">${escHtml(f.requirement_label)}</span>` : ''}
-            ${['pending', 'review'].includes(f.status) ? `
-                <button class="btn btn-outline" style="margin-left:auto;padding:3px 9px;font-size:11px;" onclick="deleteExistingFile(${f.id})">
-                    <i class="fa-solid fa-xmark"></i> Remove
-                </button>` : ''}
-        </div>
-    `).join('');
+    document.getElementById('manageExistingFiles').innerHTML = app.files.map(file => {
+        const id = Number(file.id);
+        const assigned = manageFileRequirements[id] || '';
+        const queued = manageNewFiles.find(entry => entry.replaceId === id);
+        const combined = isManageCombinedFile(file);
+        return '<div class="existing-file-row"><div class="manage-file-details">'
+            + '<a href="' + API_BASE + '/school-portal-permit-view.php?id=' + id + '" target="_blank" rel="noopener">' + escHtml(file.file_name) + '</a>'
+            + (manageFileRequirements[id] === null && file.requirement_label ? '<p>' + escHtml(file.requirement_label) + '</p>' : '')
+            + (queued ? '<p>Replacement: ' + escHtml(queued.file.name) + '</p>' : '')
+            + (combined ? '<p>Combined file</p>' : '<select aria-label="Requirement for ' + escHtml(file.file_name) + '" onchange="assignManageFile(' + id + ', this.value)">'
+                + '<option value="">Unassigned</option>' + (assigned && !getManageRequirements().some(item => item.id === assigned)
+                    ? '<option selected value="' + escHtml(assigned) + '">Requirement no longer applies</option>' : '')
+                + manageRequirementOptions(assigned, id) + '</select>')
+            + '</div><input type="file" id="manageReplacement' + id + '" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" onchange="handleManageReplacement(this, ' + id + ')" hidden>'
+            + '<button type="button" class="btn btn-outline" onclick="document.getElementById(\'manageReplacement' + id + '\').click()">Replace</button>'
+            + (queued ? '<button type="button" class="btn btn-outline" onclick="removeManageNewFile(' + manageNewFiles.indexOf(queued) + ')">Undo replacement</button>' : '')
+            + '</div>';
+    }).join('');
+}
+
+function assignManageFile(id, requirement) {
+    manageFileRequirements[id] = requirement;
+    const replacement = manageNewFiles.find(entry => entry.replaceId === id);
+    if (replacement) replacement.requirement = requirement;
+    refreshManageAttachments();
 }
 
 function renderManageNewFiles() {
     const container = document.getElementById('manageNewFilesList');
-    if (!container) return;
-    if (manageNewFiles.length === 0) {
-        container.innerHTML = '';
-        container.classList.add('hidden');
+    const additions = manageNewFiles.filter(entry => !entry.replaceId);
+    container.classList.toggle('hidden', additions.length === 0);
+    container.innerHTML = additions.map(entry => {
+        const requirement = getManageRequirements().find(item => item.id === entry.requirement);
+        return '<div class="selected-file-row"><div class="selected-file-info">'
+            + '<strong>' + escHtml(requirement?.label || 'Requirement no longer applies') + '</strong>'
+            + '<div class="selected-file-name">' + escHtml(entry.file.name) + '</div></div>'
+            + '<button type="button" class="btn btn-outline" onclick="openPermitFile(manageNewFiles[' + manageNewFiles.indexOf(entry) + '].file)">Open file</button>'
+            + '<button type="button" class="btn btn-outline" onclick="removeManageNewFile(' + manageNewFiles.indexOf(entry) + ')">Remove</button></div>';
+    }).join('');
+}
+
+function chooseManageNewFile() {
+    if (!document.getElementById('manageNewRequirement').value) {
+        showManageMsg('error', 'Choose a requirement for the file first.');
         return;
     }
-    container.classList.remove('hidden');
-    container.innerHTML = manageNewFiles.map((entry, i) => `
-        <div class="selected-file-row">
-            <i class="fa-solid fa-file-circle-plus" style="color:#2456a4;"></i>
-            <div class="selected-file-info">
-                <div class="selected-file-name">${escHtml(entry.file.name)}</div>
-                <div class="selected-file-size">${(entry.file.size / 1024).toFixed(1)} KB · will be added on save</div>
-            </div>
-            <input type="text" class="selected-file-label-input" placeholder="Label (optional)"
-                value="${escHtml(entry.label)}" oninput="manageNewFiles[${i}].label = this.value">
-            <button class="btn btn-outline selected-file-remove" onclick="removeManageNewFile(${i})" title="Remove">
-                <i class="fa-solid fa-xmark"></i>
-            </button>
-        </div>
-    `).join('');
+    document.getElementById('manageAddFilesInput').click();
 }
 
 function handleManageAddFiles(input) {
-    const files = Array.from(input.files || []);
-    for (const file of files) {
-        if (file.size > 10 * 1024 * 1024) {
-            showManageMsg('error', `"${file.name}" is too large. Maximum size is 10MB per file.`);
-            continue;
-        }
-        manageNewFiles.push({ file, label: '' });
-    }
+    queueManageFile(input, document.getElementById('manageNewRequirement').value, 0);
+}
+
+function handleManageReplacement(input, id) {
+    queueManageFile(input, manageFileRequirements[id] || '', id);
+}
+
+function queueManageFile(input, requirement, replaceId) {
+    const file = input.files?.[0];
     input.value = '';
-    renderManageNewFiles();
+    if (!file) return;
+    const error = getPermitFileError(file);
+    if (error) { showManageMsg('error', error); return; }
+    let previousConfirmations;
+    if (allApplications.find(app => app.batch_id === manageBatchId)?.files.some(entry => entry.id === replaceId && isManageCombinedFile(entry))) {
+        previousConfirmations = manageNewFiles.find(entry => entry.replaceId === replaceId)?.previousConfirmations ?? [...manageConfirmed];
+        manageConfirmed.clear();
+        document.querySelector('.manage-checklist-details').open = true;
+    }
+    manageNewFiles = manageNewFiles.filter(entry => !replaceId || entry.replaceId !== replaceId);
+    manageNewFiles.push({ file, requirement, replaceId, previousConfirmations });
+    refreshManageAttachments();
 }
 
 function removeManageNewFile(index) {
-    manageNewFiles.splice(index, 1);
-    renderManageNewFiles();
+    const [removed] = manageNewFiles.splice(index, 1);
+    if (removed?.previousConfirmations) {
+        manageConfirmed.clear();
+        removed.previousConfirmations.forEach(id => manageConfirmed.add(id));
+    }
+    refreshManageAttachments();
 }
 
-function showManageMsg(type, html) {
+function showManageMsg(type, text) {
     const el = document.getElementById('manageMsg');
-    if (!el) return;
-    el.className     = type;
-    el.innerHTML     = html;
-    el.style.display = 'block';
-    if (type === 'success') setTimeout(() => { el.style.display = 'none'; }, 4000);
+    const states = {
+        error: ['Check your application', 'fa-circle-exclamation'],
+        info: ['Saving application', 'fa-spinner fa-spin'],
+        success: ['Application saved', 'fa-circle-check'],
+    };
+    const [title, icon] = states[type];
+    el.dataset.state = type;
+    document.getElementById('manageMsgTitle').textContent = title;
+    document.getElementById('manageMsgText').textContent = text;
+    document.getElementById('manageMsgIcon').className = 'fa-solid ' + icon;
+    el.hidden = false;
+    if (type === 'error') el.scrollIntoView({ block: 'nearest' });
+}
+
+function resetManageSaveButton(app) {
+    const button = document.getElementById('manageSaveBtn');
+    button.disabled = false;
+    button.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> ' + (app?.status === 'returned' ? 'Save and Resubmit' : 'Save Changes');
 }
 
 function openManageModal(batchId) {
     const app = allApplications.find(a => a.batch_id === batchId);
-    if (!app) return;
+    if (!app?.can_correct) return;
 
     manageBatchId  = batchId;
     manageNewFiles = [];
+    manageRecordIds.clear();
+    manageConfirmed.clear();
+    (app.conditional_requirement_ids || []).forEach(id => manageRecordIds.add(id));
+    const combined = app.files.find(isManageCombinedFile);
+    if (combined) {
+        const confirmations = combined.combined_requirements ?? Object.keys(app.checklist || {}).filter(id => app.checklist[id]);
+        confirmations.forEach(id => manageConfirmed.add(id));
+    }
+    const requirements = GPR3_CHECKLIST.flatMap(group => group.items);
+    const assigned = new Set();
+    manageFileRequirements = {};
+    app.files.forEach(file => {
+        if (isManageCombinedFile(file)) return;
+        const id = file.requirement_id || requirements.find(item => item.label === file.requirement_label)?.id;
+        manageFileRequirements[file.id] = id && !assigned.has(id) ? id : null;
+        if (id) assigned.add(id);
+    });
 
     const remarksBanner = document.getElementById('manageRemarksBanner');
     if (remarksBanner) {
-        if (app.status === 'returned' && app.remarks) {
+        if (app.status === 'returned') {
             remarksBanner.classList.remove('hidden');
             remarksBanner.innerHTML = `
                 <div class="permit-remarks" style="margin:0;">
                     <i class="fa-solid fa-circle-exclamation"></i>
                     <div>
-                        <strong>Returned for correction:</strong> ${escHtml(app.remarks)}
+                        <strong>Returned for correction</strong>${app.remarks ? ' · ' + escHtml(app.remarks) : ''}
                         <div style="font-size:11px;color:#92400e;margin-top:2px;">Make the needed changes below, then save to resubmit for review.</div>
                     </div>
                 </div>
@@ -856,25 +1314,19 @@ function openManageModal(batchId) {
     document.getElementById('m-curriculum-year').value  = app.curriculum_year || '';
     document.getElementById('m-app-type').value         = app.app_type || '';
     document.getElementById('m-gov-authority').value    = app.gov_authority || '';
-    populateSchoolYears('m-school-year', app.school_year || '');
+    document.getElementById('m-school-year').value = app.school_year || '';
 
-    buildManageChecklist(app.app_type, app.checklist || {});
+    document.getElementById('m-app-type').onchange = showManageRecordChoices;
+    document.getElementById('managePermitRecordsReviewed').checked = false;
+    document.getElementById('managePermitRecordConfirmation').classList.toggle('hidden', Array.isArray(app.conditional_requirement_ids));
+    document.getElementById('manageRecordInstructions').textContent = Array.isArray(app.conditional_requirement_ids)
+        ? 'Select records that are new, changed, or still need to be filed.'
+        : 'Select records that are new, changed, or still need to be filed. If none apply, leave the list empty and tick the confirmation below.';
+    document.querySelector('.manage-checklist-details').open = false;
+    showManageRecordChoices();
 
-    const appTypeSelect = document.getElementById('m-app-type');
-    if (appTypeSelect) {
-        appTypeSelect.onchange = () => {
-            const current = { ...(app.checklist || {}), ...getManageChecklistData() };
-            buildManageChecklist(appTypeSelect.value, current);
-        };
-    }
-
-    renderManageExistingFiles(app);
-    renderManageNewFiles();
-
-    const msg = document.getElementById('manageMsg');
-    if (msg) msg.style.display = 'none';
-    const saveBtn = document.getElementById('manageSaveBtn');
-    if (saveBtn) { saveBtn.disabled = false; saveBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Changes'; }
+    document.getElementById('manageMsg').hidden = true;
+    resetManageSaveButton(app);
 
     document.getElementById('manageModalOverlay')?.classList.add('open');
 }
@@ -899,14 +1351,27 @@ async function saveManageModal() {
     const schoolYear  = document.getElementById('m-school-year').value.trim();
     const govAuth     = document.getElementById('m-gov-authority').value.trim();
 
-    if (!schoolName || !address || !course || !currYear || !appType || !schoolYear) {
+    if (!schoolName || !address || !course || !currYear || !appType) {
         showManageMsg('error', 'Please complete all required fields before saving.');
+        return;
+    }
+    const app = allApplications.find(item => item.batch_id === manageBatchId);
+    updateManageRecordNotice();
+    if (!document.getElementById('manageRecordNotice').hidden) {
+        document.getElementById('manageMsg').hidden = true;
+        focusManageRecordReview();
+        return;
+    }
+    const applicable = new Set(getManageRequirements().map(item => item.id));
+    const existingAssignments = manageFileRequirements;
+    if ([...Object.values(existingAssignments), ...manageNewFiles.map(entry => entry.requirement)].some(id => id && !applicable.has(id))) {
+        showManageMsg('error', 'Reassign or unassign files linked to requirements that no longer apply.');
         return;
     }
 
     const saveBtn = document.getElementById('manageSaveBtn');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…'; }
-    showManageMsg('info', '<i class="fa-solid fa-spinner fa-spin"></i> Saving changes…');
+    showManageMsg('info', 'Please wait while your changes are saved.');
 
     const metadata = {
         school_name: schoolName,
@@ -917,6 +1382,9 @@ async function saveManageModal() {
         app_type_label: appTypeLabel,
         gov_authority: govAuth,
         checklist: getManageChecklistData(),
+        conditional_requirement_ids: appType === 'new_school' ? [] : [...manageRecordIds],
+        existing_file_requirements: existingAssignments,
+        combined_requirements: [...manageConfirmed].filter(id => applicable.has(id)),
     };
 
     const fd = new FormData();
@@ -925,7 +1393,8 @@ async function saveManageModal() {
     fd.append('permit_meta', JSON.stringify(metadata));
     if (manageNewFiles.length > 0) {
         manageNewFiles.forEach(entry => fd.append('files[]', entry.file));
-        fd.append('file_labels', JSON.stringify(manageNewFiles.map(e => e.label || '')));
+        fd.append('file_requirement_ids', JSON.stringify(manageNewFiles.map(entry => entry.requirement)));
+        fd.append('replace_file_ids', JSON.stringify(manageNewFiles.map(entry => entry.replaceId)));
     }
 
     try {
@@ -934,70 +1403,20 @@ async function saveManageModal() {
 
         if (!data.success) {
             showManageMsg('error', data.message || 'Failed to save changes.');
-            if (saveBtn) { saveBtn.disabled = false; saveBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Changes'; }
+            resetManageSaveButton(app);
             return;
         }
 
-        showManageMsg('success', '<i class="fa-solid fa-check-circle"></i> Changes saved successfully!');
+        showManageMsg('success', app?.status === 'returned' ? 'Your application is back in the review queue.' : 'Your changes were saved.');
         await loadApplications();
         setTimeout(() => { closeManageModal(); }, 900);
 
     } catch {
         showManageMsg('error', 'Connection error. Please try again.');
-        if (saveBtn) { saveBtn.disabled = false; saveBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Changes'; }
+        resetManageSaveButton(app);
     }
 }
 
-async function deleteExistingFile(fileId) {
-    if (!confirm('Remove this file from the application?')) return;
-    try {
-        const res  = await fetch(`${PERMIT_API}?action=delete_file`, {
-            method: 'POST', credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: fileId }),
-        });
-        const data = await res.json();
-        if (!data.success) { alert(data.message || 'Failed to remove file.'); return; }
-        await loadApplications();
-        if (manageBatchId) openManageModal(manageBatchId); // Re-render modal with the refreshed file list
-    } catch {
-        alert('Connection error. Please try again.');
-    }
-}
-
-
-// ── Delete an entire application ────────────────────────────────────────────────
-let deletingBatchId = null;
-
-function openDeleteApp(batchId, title) {
-    deletingBatchId = batchId;
-    const titleEl = document.getElementById('deleteAppTitle');
-    if (titleEl) titleEl.textContent = title;
-    document.getElementById('deleteModalOverlay')?.classList.add('open');
-}
-
-function closeDeleteModal(event) {
-    if (event && event.target.id !== 'deleteModalOverlay') return;
-    document.getElementById('deleteModalOverlay')?.classList.remove('open');
-    deletingBatchId = null;
-}
-
-async function confirmDeleteApp() {
-    if (!deletingBatchId) return;
-    try {
-        const res  = await fetch(`${PERMIT_API}?action=delete`, {
-            method: 'POST', credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ batch_id: deletingBatchId }),
-        });
-        const data = await res.json();
-        if (!data.success) { alert(data.message || 'Failed to delete application.'); return; }
-        closeDeleteModal();
-        loadApplications();
-    } catch {
-        alert('Connection error. Please try again.');
-    }
-}
 
 // ── Logout / sidebar (shared boilerplate) ───────────────────────────────────────
 async function handleLogout() {
@@ -1023,13 +1442,11 @@ document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     const manage = document.getElementById('manageModalOverlay');
     if (manage && manage.classList.contains('open')) { closeManageModal(); return; }
-    const del = document.getElementById('deleteModalOverlay');
-    if (del && del.classList.contains('open')) closeDeleteModal();
 });
 
 // ── Init ──────────────────────────────────────────────────────────────────────────
 initUI();
-Promise.all([loadDashboard(), loadApplications()]);
+Promise.all([loadDashboard(), loadApplications(), loadLocalPermitDraft()]);
 
 window.addEventListener('pageshow', (e) => {
     if (e.persisted) {

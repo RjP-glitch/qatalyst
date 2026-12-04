@@ -294,14 +294,14 @@ function actionList(PDO $pdo): void
                 $r['cal_closing']   = isset($form['f_closing'])     && $form['f_closing']     !== '' ? (string)$form['f_closing']     : null;
                 $r['cal_level']     = $r['cal_levels'] ? implode(' + ', $r['cal_levels']) : (isset($form['f_dept']) && $form['f_dept'] !== '' ? (string)$form['f_dept'] : null);
                 $r['school_address']= isset($form['f_chk_address']) && $form['f_chk_address'] !== '' ? (string)$form['f_chk_address'] : null;
-                $daysByMonth = dsComputeSchoolDaysByMonth($calPayload);
+                $daysByMonth = dsComputeSchoolDaysByMonth($calPayload, $r['school_year'] ?? null);
                 $totalDays   = array_sum(array_map(static fn(array $m): int => (int)($m['days'] ?? 0), $daysByMonth));
                 $r['cal_days'] = $totalDays > 0 ? (string)$totalDays : null;
                 if ($packageCalendars) {
                     $levelDayCounts = [];
                     foreach ($packageCalendars as $levelPayload) {
                         if (!is_array($levelPayload)) continue;
-                        $months = dsComputeSchoolDaysByMonth($levelPayload);
+                        $months = dsComputeSchoolDaysByMonth($levelPayload, $r['school_year'] ?? null);
                         $levelDayCounts[] = array_sum(array_map(static fn(array $m): int => (int)($m['days'] ?? 0), $months));
                     }
                     $levelDayCounts = array_values(array_filter($levelDayCounts, static fn(int $n): bool => $n > 0));
@@ -422,7 +422,7 @@ function actionPreview(PDO $pdo): void
                 foreach ($payload['calendars'] as $level => $levelPayload) {
                     if (!is_array($levelPayload)) continue;
                     $levelForm = is_array($levelPayload['form'] ?? null) ? $levelPayload['form'] : [];
-                    $levelDays = array_sum(array_map(static fn(array $m): int => (int)($m['days'] ?? 0), dsComputeSchoolDaysByMonth($levelPayload)));
+                    $levelDays = array_sum(array_map(static fn(array $m): int => (int)($m['days'] ?? 0), dsComputeSchoolDaysByMonth($levelPayload, $row['school_year'] ?? null)));
                     $summary['calendar_summaries'][] = [
                         'level' => (string)$level,
                         'school_year' => trim((string)($levelForm['f_sy1'] ?? '') . '-' . (string)($levelForm['f_sy2'] ?? '')),
@@ -462,7 +462,7 @@ function actionPreview(PDO $pdo): void
             $summary['total_marked_days'] = count($savedMarks);
             $summary['total_school_days'] = array_sum(array_map(
                 static fn(array $m): int => (int)($m['days'] ?? 0),
-                dsComputeSchoolDaysByMonth($payload)
+                dsComputeSchoolDaysByMonth($payload, $row['school_year'] ?? null)
             ));
         }
     }
@@ -2340,14 +2340,35 @@ function dsSplitAcadMonths(int $count): array
     return $parts;
 }
 
-function dsComputeSchoolDaysByMonth(array $payload): array
+function dsCalendarSchoolYearStart(array $form, ?string $schoolYear = null): int
+{
+    $start = trim((string)($form['f_sy1'] ?? ''));
+    $end = trim((string)($form['f_sy2'] ?? ''));
+    if (preg_match('/^\d{4}$/', $start)) return (int)$start;
+    if (preg_match('/^\d{4}$/', $end)) return (int)$end - 1;
+
+    if (preg_match('/^(?:S\.?Y\.?\s*)?(\d{4})\s*[-–—]\s*(\d{4})$/iu', trim($schoolYear ?? ''), $range)
+        && (int)$range[2] === (int)$range[1] + 1) {
+        return (int)$range[1];
+    }
+
+    foreach (['f_opening', 'f_closing'] as $field) {
+        if (preg_match('/^(\d{4})-(\d{2})-\d{2}$/', (string)($form[$field] ?? ''), $date)) {
+            return (int)$date[1] - ((int)$date[2] < 6 ? 1 : 0);
+        }
+    }
+    $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+    return (int)$now->format('Y') - ((int)$now->format('n') < 6 ? 1 : 0);
+}
+
+function dsComputeSchoolDaysByMonth(array $payload, ?string $schoolYear = null): array
 {
     $form = is_array($payload['form'] ?? null) ? $payload['form'] : [];
     $savedMarks = is_array($payload['savedMarks'] ?? null) ? $payload['savedMarks'] : [];
     $legends = is_array($payload['legends'] ?? null) ? $payload['legends'] : [];
 
-    $sy1 = (int)trim((string)($form['f_sy1'] ?? date('Y')));
-    $sy2 = (int)trim((string)($form['f_sy2'] ?? ($sy1 + 1)));
+    $sy1 = dsCalendarSchoolYearStart($form, $schoolYear);
+    $sy2 = $sy1 + 1;
 
     $acadMonths = [
         [$sy1, 5], [$sy1, 6], [$sy1, 7], [$sy1, 8],
@@ -2397,30 +2418,17 @@ function dsComputeSchoolDaysByMonth(array $payload): array
     return $out;
 }
 
-function dsReadCssFile(string $path): string
-{
-    $css = @file_get_contents($path);
-    return is_string($css) ? $css : '';
-}
-
-function dsExtractBodyHtml(string $html): string
-{
-    if (preg_match('/<body[^>]*>(.*)<\/body>/is', $html, $m) === 1) {
-        return (string)$m[1];
-    }
-    return $html;
-}
-
 function dsExtractCalendarData(array $row, array $payload): array
 {
     $form       = is_array($payload['form']       ?? null) ? $payload['form']       : [];
     $savedMarks = is_array($payload['savedMarks'] ?? null) ? $payload['savedMarks'] : [];
     $legends    = is_array($payload['legends']    ?? null) ? $payload['legends']    : [];
-    $months     = dsComputeSchoolDaysByMonth($payload);
+    $schoolYear = $row['school_year'] ?? null;
+    $months     = dsComputeSchoolDaysByMonth($payload, $schoolYear);
     $totalDays  = array_sum(array_map(static fn(array $m): int => (int)($m['days'] ?? 0), $months));
 
-    $sy1 = trim((string)($form['f_sy1'] ?? '2026'));
-    $sy2 = trim((string)($form['f_sy2'] ?? '2027'));
+    $sy1 = (string)$months[0]['year'];
+    $sy2 = (string)($months[0]['year'] + 1);
 
     $rawArdName   = (string)($form['f_approved']   ?? $form['f_ard_name']   ?? '---');
     $rawArdPos    = (string)($form['f_app_pos']    ?? $form['f_ard_pos']    ?? '---');

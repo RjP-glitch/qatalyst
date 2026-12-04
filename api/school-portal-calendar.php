@@ -449,10 +449,11 @@ function handleGetSignatories(PDO $pdo, array $user): void
     $stmt->execute($privateSchoolId !== null ? [':psid' => $privateSchoolId] : []);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // Group by role so JS can iterate role → [options]
+    // Group by role so JS can render the signatory picker.
     $grouped = [];
     foreach ($rows as $row) {
         $r = $row['role'];
+        if ($row['private_school_id'] !== null && in_array($r, OFFICE_ONLY_SIGNATORY_ROLES, true)) continue;
         if (!isset($grouped[$r])) $grouped[$r] = [];
         $grouped[$r][] = $row;
     }
@@ -1486,6 +1487,10 @@ function handleSave(PDO $pdo, array $user, array $jsonBody, bool $hasActiveTabCo
         validateCalendarPackageLevels($pdo, $privateSchoolId, $payload);
     }
 
+    if ($status === 'submitted') {
+        validateCalendarForSubmission($pdo, $privateSchoolId, $payload);
+    }
+
     $payloadJson = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if ($payloadJson === false) {
         jsonError('Failed to encode calendar payload.', 500);
@@ -1695,6 +1700,112 @@ function handleSave(PDO $pdo, array $user, array $jsonBody, bool $hasActiveTabCo
     ], 'Calendar document saved successfully.', 201);
 }
 
+function validateCalendarForSubmission(PDO $pdo, ?int $privateSchoolId, array &$payload): void
+{
+    $schoolFields = [];
+    if ($privateSchoolId) {
+        $columns = ['school_id_no', 'street_address', 'barangay', 'city'];
+        $columns = array_map(static function (string $column) use ($pdo): string {
+            return tableHasColumn($pdo, 'private_schools', $column) ? $column : "NULL AS $column";
+        }, $columns);
+        $schoolStmt = $pdo->prepare('SELECT name, ' . implode(', ', $columns) . ' FROM private_schools WHERE id = ? AND active = 1');
+        $schoolStmt->execute([$privateSchoolId]);
+        $school = $schoolStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$school || !trim((string)$school['name'])) {
+            jsonError('Your registered school record is unavailable. Please contact the SDO.', 422);
+        }
+        $address = implode(', ', array_filter([$school['street_address'], $school['barangay'], $school['city']]));
+        $schoolFields = [
+            'f_school' => $school['name'], 'f_chk_school' => $school['name'],
+            'f_sid' => $school['school_id_no'], 'f_chk_school_id' => $school['school_id_no'],
+            'f_chk_address' => $address,
+        ];
+    }
+
+    ensureSignatoriesTable($pdo);
+    $officeSignatories = $pdo->query(
+        "SELECT role, full_name, position_title, office, city FROM school_signatories
+          WHERE private_school_id IS NULL AND builder_type IN ('calendar', 'shared')"
+    )->fetchAll(PDO::FETCH_GROUP | PDO::FETCH_ASSOC);
+    $signatoryFields = [
+        'rd' => ['full_name' => 'f_rd_name', 'position_title' => 'f_rd_pos', 'office' => 'f_rd_office'],
+        'sds' => ['full_name' => 'f_sds_name', 'position_title' => 'f_sds_pos', 'office' => 'f_sds_office', 'city' => 'f_sds_city'],
+        'recommending' => ['full_name' => 'f_recommending', 'position_title' => 'f_rec_pos', 'office' => 'f_rec_org'],
+        'final_approver' => ['full_name' => 'f_approved', 'position_title' => 'f_app_pos', 'office' => 'f_app_org'],
+        'chk_checked_by' => ['full_name' => 'f_chk_checked_by'],
+    ];
+
+    $isPackage = isset($payload['calendar_package_version']);
+    $calendars = $isPackage ? $payload['calendars'] : ['This calendar' => $payload];
+    foreach ($calendars as $level => &$calendar) {
+        $form = $calendar['form'] ?? [];
+        if (!is_array($form)) jsonError('Invalid calendar form.', 422);
+        foreach ($schoolFields as $field => $value) {
+            if (trim((string)($form[$field] ?? '')) !== trim((string)$value)) {
+                jsonError('School details must match your registered profile. Reload the builder and try again.', 422);
+            }
+        }
+        foreach ($signatoryFields as $role => $fields) {
+            $options = $officeSignatories[$role] ?? [];
+            $submitted = array_map(static fn($field) => trim((string)($form[$field] ?? '')), array_values($fields));
+            if (!$options && !array_filter($submitted)) continue;
+            foreach ($options as $option) {
+                $registered = array_map(static fn($column) => trim((string)$option[$column]), array_keys($fields));
+                if ($registered === $submitted) continue 2;
+            }
+            jsonError('One or more office signatories no longer match the approved records. Reload the signatories and try again.', 422);
+        }
+
+        $schoolDays = countCalendarSubmissionSchoolDays($calendar);
+        if ($schoolDays === null) {
+            jsonError("$level must have valid start and end dates within the selected school year (June through April).", 422);
+        }
+        if ($schoolDays < 200 || $schoolDays > 220) {
+            jsonError("$level has $schoolDays school days. Each calendar must have 200–220 school days before submission.", 422);
+        }
+        $calendar['totalDays'] = $schoolDays;
+    }
+    unset($calendar);
+    if ($isPackage) {
+        $payload['calendars'] = $calendars;
+    } else {
+        $payload = $calendars['This calendar'];
+    }
+}
+
+function countCalendarSubmissionSchoolDays(array $calendar): ?int
+{
+    $form = $calendar['form'] ?? [];
+    $sy1 = (string)($form['f_sy1'] ?? '');
+    $sy2 = (string)($form['f_sy2'] ?? '');
+    $opening = extractOpeningDate($calendar);
+    $closing = extractClosingDate($calendar);
+    if (!preg_match('/^\d{4}$/D', $sy1) || !preg_match('/^\d{4}$/D', $sy2)
+        || (int)$sy2 !== (int)$sy1 + 1 || !$opening || !$closing
+        || $opening > $closing || $opening < "$sy1-06-01" || $closing > "$sy2-04-30") {
+        return null;
+    }
+
+    $marks = $calendar['savedMarks'] ?? [];
+    $legends = $calendar['legends'] ?? [];
+    if (!is_array($marks) || !is_array($legends)) return 0;
+    $hasAppliedMark = false;
+    $total = 0;
+    $end = new DateTimeImmutable($closing, new DateTimeZone('UTC'));
+    for ($date = new DateTimeImmutable($opening, new DateTimeZone('UTC')); $date <= $end; $date = $date->modify('+1 day')) {
+        // The picker stores date keys as year, zero-based month and day.
+        $dateKey = $date->format('Y') . '-' . ((int)$date->format('n') - 1) . '-' . $date->format('j');
+        $mark = $marks[$dateKey] ?? '';
+        if (!is_string($mark)) return 0;
+        $hasAppliedMark = $hasAppliedMark || $mark !== '';
+        $isWeekday = (int)$date->format('N') <= 5;
+        if ($isWeekday && $mark !== 'holiday' && ($mark === '' || ($legends[$mark]['includeInSchoolDays'] ?? true) !== false)) {
+            $total++;
+        }
+    }
+    return $hasAppliedMark ? $total : 0;
+}
+
 function validateCalendarPackageLevels(PDO $pdo, ?int $privateSchoolId, array $payload): void
 {
     if ((int)($payload['calendar_package_version'] ?? 0) !== 2 || !$privateSchoolId) {
@@ -1730,6 +1841,7 @@ function validateCalendarPackageLevels(PDO $pdo, ?int $privateSchoolId, array $p
     $registeredLabels = array_keys($registered);
     sort($submitted); sort($registeredLabels);
     if ($submitted !== $registeredLabels) jsonError('The package levels must match the levels registered for your school. Refresh the portal or contact the SDO to update your school record.', 422);
+    if (count($calendars) !== count($submitted)) jsonError('The package must contain one calendar per registered level.', 422);
     foreach ($submitted as $level) {
         if (!isset($calendars[$level]) || !is_array($calendars[$level])) jsonError('A calendar is missing for ' . $level . '.', 422);
     }
