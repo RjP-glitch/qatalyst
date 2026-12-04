@@ -280,10 +280,8 @@ qatalyst/
 │   ├── permissions.js            # Client-side permission management & nav filtering
 │   ├── dashboard.js              # Home dashboard controller (summary cards, recent activity)
 │   ├── workshop-dashboard.js     # Workshop analytics dashboard controller (charts, demographics, QAME)
-│   ├── evaluation.js             # Evaluation form controller
 │   ├── programs.js               # Programs page controller
 │   ├── certificates.js           # Certificate management controller
-│   ├── certificates-splitter.js  # Certificate splitting controller
 │   ├── checklist.js              # Multi-step checklist scanner controller
 │   ├── checklist-generator-modal.js # Checklist generator modal (prefill + live preview + DOCX export)
 │   ├── column-settings.js        # Column mapping configurator controller
@@ -298,7 +296,6 @@ qatalyst/
 │   ├── view-responses.js         # Response viewer controller
 │   ├── qame-analysis.js          # QAME analysis controller
 │   ├── quality-reports.js        # Quality reports controller
-│   ├── code-validation.js        # Verification code controller
 │   ├── notifications.js          # Notification bell system (polling, dropdown UI)
 │   ├── verify-2fa.js             # 2FA verification page controller
 │   ├── view-tables-app.js        # DB schema viewer — interactive ERD visualizer
@@ -1251,7 +1248,7 @@ Base endpoint: `api/certificates_api.php` using `action=<name>`.
 | Main Settings | `main-settings.html` | User profile, password, 2FA, rating scales, participant roles, file management, and OCR runtime health check panel in Security tab |
 | Import Excel | `import-excell.html` | Excel file upload and import interface |
 | Checklist | `checklist.html` | Multi-step document scanning & DepEd checklist verification |
-| Code Validation | `code-validation.html` | Verification code entry page |
+| Email Verification | `verify-email.html` | Email verification code entry |
 | QR Generator | `qr-generator.html` | QR code generator for program and evaluation links |
 | Forgot Password | `forgot-password.html` | Password reset flow |
 | Documents Submitted | `documents-submitted-all.html` | Consolidated school document submission review and status management |
@@ -1517,7 +1514,7 @@ Final parity pass for major operational pages and their APIs:
 | Speaker Roster | `speaker-roster.html`, `js/speaker-roster.js`, `api/speaker_roster.php` | ✅ Aligned | Workshops-first flow, all-program aggregation, deep-link behavior, and current API query filters documented. |
 | Audit Logs | `audit-logs.html`, `js/audit-logs.js`, `api/audit_logs.php` | ✅ Aligned | Permission-gated page/endpoint behavior (`audit_logs`: filtering, pagination, school lookup list, CSV export) are documented. |
 | Certificates | `certificate.html`, `js/certificates.js`, `api/certificates_api.php` | ✅ Aligned | Workshops-first recipient/file flow, resend behavior, and cookie-based auth + permission requirements documented. |
-| Certificate Splitter | N/A | ⚠ Removed | The standalone `certificates-splitter.html` page is not present in this workspace. Certificate splitting workflows are handled via `certificate.html` and related export tools. |
+| Certificate Splitter | `certificate.html` | Integrated | Split a multi-page certificate PDF in the Upload File dialog. |
 | Directory | `directory.html`, `js/directory.js`, `api/directory.php`, `api/private_schools.php` | ⚠ Partial | UI/API flows are documented; current backend permission gate for directory API uses `checklist` permission and private schools API relies on session-only guard. |
 | School Portal Access | `school-portal.html`, `js/school-portal.js`, `api/school-login.php`, `api/school-portal-register.php`, `api/get-districts.php`, `api/get-schools.php` | ✅ Aligned | Public/private registration branching, portal-only account guard, and verification token redirect flow are documented. |
 | School Portal Verify | `school-portal-verify.html`, inline script, `api/school-portal-verify.php` | ✅ Aligned | 6-digit verification and resend behavior, attempt/rate limits, and post-verify session bootstrap are documented. |
