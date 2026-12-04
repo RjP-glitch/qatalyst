@@ -629,6 +629,11 @@ function liveUpdate() {
     refreshAcadMonths(); // keep ACAD_MONTHS in sync with f_sy1/f_sy2 — Issue 1
     _markFormDirty();    // track unsaved changes — UX Issue B
     const school = v('f_school'), dept = v('f_dept'), sid = v('f_sid'), gov = v('f_gov');
+    const schoolSubtitle = document.getElementById('topBarSchoolName');
+    if (schoolSubtitle) {
+        schoolSubtitle.textContent = /^[-–—\s]*$/.test(school) ? '' : school;
+        schoolSubtitle.hidden = !schoolSubtitle.textContent;
+    }
     const sy1 = v('f_sy1') || '20__', sy2 = v('f_sy2') || '20__';
     const syStr = sy1 + '–' + sy2;
     const meta = `School ID: ${sid}   ${gov}`;
