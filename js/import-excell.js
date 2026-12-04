@@ -517,6 +517,8 @@ function autoPopulateRespondentFields(sheetCols) {
 let sheetsData = {};
 let workbookSheets = new Map();
 let sheetLabels = new Map();
+let linkedWorksheet = null;
+let uploadRevision = 0;
 let currentSheet = '';
 let selIdx = null;
 let customTags = [];
@@ -531,7 +533,12 @@ let findReplaceRules = [];
 let resultsData = null;
 let speakerNames = {};
 let lastConsolidated = null;
-let replaceImportId = new URLSearchParams(window.location.search).get('replace_import_id');
+const importParams = new URLSearchParams(window.location.search);
+const selectedProgramDay = importParams.get('day_label')?.trim() || '';
+const linkedImportDay = importParams.get('workshop_id')
+    ? `Day ${Number(selectedProgramDay.match(/\d+/)?.[0]) || 1}`
+    : null;
+let replaceImportId = importParams.get('replace_import_id');
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1557,13 +1564,30 @@ async function proceedToCompute() {
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // FILE UPLOAD (SheetJS — parse locally for column mapping)
-function getWorkbookSheetLabels(skipList) {
-    const { searchParams } = new URL(window.location.href);
-    const startDay = Number(searchParams.get('day_label')?.match(/\d+/)?.[0]) || 1;
-    const includedNames = [...workbookSheets.keys()].filter(name =>
+function getAvailableWorksheets(sheets, skipList) {
+    return [...sheets.keys()].filter(name =>
         !skipList.includes(name.trim().toLowerCase())
     );
-    return new Map(includedNames.map((name, index) => [name, 'Day ' + (startDay + index)]));
+}
+
+function getWorkbookSheetLabels(skipList) {
+    const included = getAvailableWorksheets(workbookSheets, skipList);
+    if (linkedImportDay) {
+        return included.includes(linkedWorksheet) ? new Map([[linkedWorksheet, linkedImportDay]]) : new Map();
+    }
+    return new Map(included.map((name, index) => [name, `Day ${index + 1}`]));
+}
+
+function chooseLinkedWorksheet(names) {
+    const dialog = document.getElementById('linkedWorksheetDialog');
+    const select = document.getElementById('linkedWorksheetSelect');
+    document.getElementById('linkedWorksheetTitle').textContent = `Choose the worksheet for ${selectedProgramDay || linkedImportDay}`;
+    select.replaceChildren(new Option('Select a worksheet', ''), ...names.map(name => new Option(name, name)));
+    dialog.returnValue = '';
+    return new Promise(resolve => {
+        dialog.onclose = () => resolve(dialog.returnValue === 'import' ? select.value : null);
+        dialog.showModal();
+    });
 }
 
 function applyWorkbookSheetLabels(labels) {
@@ -1590,6 +1614,7 @@ function clearComputedResults() {
 async function handleFileUpload(e) {
     const f = e.target.files[0];
     if (!f) return;
+    const revision = ++uploadRevision;
     let autoMatchedConfigMessage = '';
     let configsForMatching = Array.isArray(allInlineConfigs) ? allInlineConfigs : [];
 
@@ -1600,27 +1625,9 @@ async function handleFileUpload(e) {
         configsForMatching = await hydrateConfigsForAutoMatch(configsForMatching);
     }
 
-    // Pre-match by filename only (structural match runs after workbook is parsed).
-    if (!pendingConfig && configsForMatching.length) {
-        const normalizedFileName = fileName.trim().toLowerCase();
-        const match = configsForMatching.find(cfg => {
-            const parsed = getParsedSavedConfig(cfg?.config || cfg?.config_json);
-            const savedFile = String(parsed?.file || '').trim().toLowerCase();
-            return savedFile && savedFile === normalizedFileName;
-        });
-
-        if (match) {
-            const parsed = getParsedSavedConfig(match?.config || match?.config_json);
-            if (parsed?.sheets) pendingConfig = parsed.sheets;
-            if (parsed?.respondent_info_cols) {
-                applyRespondentInfoFields(parsed.respondent_info_cols);
-            }
-            autoMatchedConfigMessage = `✓ Auto-matched "${match.name}" by file name`;
-        }
-    }
-
     const reader = new FileReader();
     reader.onload = async function (ev) {
+        if (revision !== uploadRevision) return;
         try {
             const data = new Uint8Array(ev.target.result);
             const workbook = XLSX.read(data, { type: 'array' });
@@ -1738,14 +1745,25 @@ async function handleFileUpload(e) {
                 return;
             }
 
+            const skipList = dbSettings?.skip_sheets ?? DEFAULT_SKIP_SHEETS;
+            const availableWorksheets = getAvailableWorksheets(parsedSheets, skipList);
+            let chosenWorksheet = null;
+            if (linkedImportDay && availableWorksheets.length) {
+                chosenWorksheet = availableWorksheets.length === 1
+                    ? availableWorksheets[0]
+                    : await chooseLinkedWorksheet(availableWorksheets);
+                if (!chosenWorksheet || revision !== uploadRevision) return;
+            }
+
             workbookSheets = parsedSheets;
+            linkedWorksheet = chosenWorksheet;
             sheetLabels = new Map();
             currentSheet = '';
             selectedFile = f;
             document.getElementById('fileNameLabel').textContent = fileName;
             document.getElementById('mapperFileActions').hidden = false;
             clearComputedResults();
-            applyWorkbookSheetLabels(getWorkbookSheetLabels(dbSettings?.skip_sheets ?? DEFAULT_SKIP_SHEETS));
+            applyWorkbookSheetLabels(getWorkbookSheetLabels(skipList));
             renderSkipSheets();
 
             if (!sheetLabels.size) {
@@ -1757,6 +1775,25 @@ async function handleFileUpload(e) {
             const newSheetsData = Object.fromEntries(
                 [...sheetLabels.keys()].map(name => [name, workbookSheets.get(name).columns])
             );
+
+            // Pre-match by filename only (structural match runs after workbook is parsed).
+            if (!pendingConfig && configsForMatching.length) {
+                const normalizedFileName = fileName.trim().toLowerCase();
+                const match = configsForMatching.find(cfg => {
+                    const parsed = getParsedSavedConfig(cfg?.config || cfg?.config_json);
+                    const savedFile = String(parsed?.file || '').trim().toLowerCase();
+                    return savedFile && savedFile === normalizedFileName;
+                });
+
+                if (match) {
+                    const parsed = getParsedSavedConfig(match?.config || match?.config_json);
+                    if (parsed?.sheets) pendingConfig = parsed.sheets;
+                    if (parsed?.respondent_info_cols) {
+                        applyRespondentInfoFields(parsed.respondent_info_cols);
+                    }
+                    autoMatchedConfigMessage = `✓ Auto-matched "${match.name}" by file name`;
+                }
+            }
 
             // If no file-name match was found, try best structural match
             if (!pendingConfig && configsForMatching.length) {
@@ -1791,7 +1828,7 @@ async function handleFileUpload(e) {
             // Auto-populate respondent info fields from the first sheet
             autoPopulateRespondentFields(sheetsData[currentSheet]);
             const sheetNames = Object.keys(sheetsData);
-            const sheetInfo = sheetNames.join(' & ');
+            const sheetInfo = linkedWorksheet || sheetNames.join(' & ');
 
             // Drift check:
             // - No config applied  → run on raw newSheetsData (pre-apply auto-detection).
@@ -2940,6 +2977,8 @@ function resetAll() {
     sheetsData = {};
     workbookSheets.clear();
     sheetLabels = new Map();
+    linkedWorksheet = null;
+    uploadRevision++;
     speakerNames = {};
     currentSheet = '';
     selIdx = null; customTags = []; activeFilter = null;
@@ -3196,7 +3235,10 @@ function renderSkipSheets() {
     const note = document.getElementById('includedSheetsNote');
     const included = [...getWorkbookSheetLabels(skipSheets).keys()];
     note.hidden = workbookSheets.size === 0;
-    note.textContent = included.length ? 'Sheets to import: ' + included.join(', ') : 'All worksheets with data are on the skip list.';
+    note.textContent = included.length ? 'Sheets to import: ' + included.join(', ') :
+        (linkedImportDay && getAvailableWorksheets(workbookSheets, skipSheets).length
+            ? 'Choose the file again to select a worksheet for this day.'
+            : 'All worksheets with data are on the skip list.');
 }
 function removeSkipSheet(i) { skipSheets.splice(i, 1); renderSkipSheets(); }
 function skipKeydown(event) {

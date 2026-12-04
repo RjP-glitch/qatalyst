@@ -126,7 +126,7 @@ Notes:
 After saving (linking day imports):
 1. After the program is saved, a banner appears offering to add a Day Import. Click Add Day Import.
 2. You will be redirected to Import Excel with the correct program and day label pre-filled.
-3. Upload the Excel file for that day and complete the import workflow.
+3. Upload the Excel file. If it has several eligible worksheets, choose the one for the selected day, then complete the import workflow.
 4. Repeat for additional days. The system automatically assigns the next available day number (Day 1, Day 2, etc.), even if a day was deleted and re-added.
 
 Maintaining day imports (from the View modal):
@@ -492,7 +492,7 @@ Related page:
 
 If you entered Import Excel through Add Day Import from a container program:
 - The import is linked to the selected program and saved under the provided day label (Day 1, Day 2, etc.).
-- The importer will normalize day labels automatically; you do not need to rename your Excel sheet tabs.
+- Add Day Import and Replace each use one worksheet. If prompted, choose the worksheet that contains responses for the selected day. You can use the same workbook again for another day.
 
 Related page:
 - import-excell.html

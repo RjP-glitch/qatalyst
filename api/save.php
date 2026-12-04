@@ -64,6 +64,7 @@ try {
     $meta         = $body['meta']                ?? [];
     $respondents  = $body['respondents']         ?? [];
     $consolidated = $body['consolidated']        ?? [];
+    $days         = $consolidated['days']        ?? [];
     $qHeaders     = $body['questionHeaders']     ?? [];
     $filename     = $body['filename']            ?? '';
     $qCategoryMap = $body['questionCategoryMap'] ?? [];
@@ -75,6 +76,23 @@ try {
     $isContainerLinkedImport = $workshopId !== null;
     if ($replaceImportId !== null && !$isContainerLinkedImport) {
         throw new Exception('A workshop is required to replace a day import.');
+    }
+    if ($isContainerLinkedImport) {
+        // Older links can have custom labels. The importer computes using a numeric day label.
+        preg_match('/\d+/', $incomingDayLabel, $dayMatch);
+        $computedDayLabel = 'Day ' . ((int)($dayMatch[0] ?? 0) ?: 1);
+        $computedDay = $days[0]['day'] ?? null;
+        // Small groups can have respondent data without a consolidated summary.
+        if (!is_array($days) || !$respondents || count($days) > 1
+            || ($days && (!is_string($computedDay) || strcasecmp(trim($computedDay), $computedDayLabel) !== 0))) {
+            throw new Exception('Choose one worksheet for the selected program day and compute the results again.');
+        }
+        foreach ($respondents as $respondent) {
+            $respondentDay = $respondent['day'] ?? '';
+            if ($respondentDay !== '' && (!is_string($respondentDay) || strcasecmp(trim($respondentDay), $computedDayLabel) !== 0)) {
+                throw new Exception('The responses must belong to the selected program day. Compute the results again.');
+            }
+        }
     }
 
     $pdo = getDB();
@@ -184,13 +202,10 @@ try {
             $totalResponses++;
         }
     }
-    $days     = $consolidated['days'] ?? [];
-    // FIX: For container-linked imports (day_label in payload e.g. "Day 2"),
-    // trust the labels already set by process.php and JS. Do NOT re-index from 1,
-    // which was overwriting "Day 2" -> "Day 1" in the respondents table.
-    // For standalone multi-day imports (no day_label), keep the positional fallback.
-    if (!$isContainerLinkedImport) {
-        // Standalone: normalize positionally (Day 1, Day 2, Day 3 ...)
+    if ($isContainerLinkedImport) {
+        $days[0]['day'] = $computedDayLabel;
+    } else {
+        // Standalone workbooks use sequential labels in worksheet order.
         foreach ($days as $di => &$dayEntry) {
             $dayEntry['day'] = 'Day ' . ($di + 1);
         }
@@ -209,11 +224,10 @@ try {
     }
     foreach ($respondents as &$r) {
         $orig = $r['day'] ?? '';
-        if ($orig !== '' && isset($dayLabelMap[$orig])) {
+        if ($isContainerLinkedImport) {
+            $r['day'] = $computedDayLabel;
+        } elseif ($orig !== '' && isset($dayLabelMap[$orig])) {
             $r['day'] = $dayLabelMap[$orig];
-        } elseif ($isContainerLinkedImport) {
-            // Fallback: any respondent without a recognised day gets the container label
-            $r['day'] = $incomingDayLabel;
         }
     }
     unset($r);

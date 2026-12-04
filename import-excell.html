@@ -12,7 +12,7 @@
         href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap"
         rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/import-excell.css?v5">
+    <link rel="stylesheet" href="css/import-excell.css?v6">
     <link rel="stylesheet" href="css/notifications.css">
     <style>
             /* ── Scrollbar ── */
@@ -688,6 +688,22 @@
     </div><!-- /main-container -->
 
 
+    <dialog class="modal-box linked-worksheet-dialog" id="linkedWorksheetDialog" aria-labelledby="linkedWorksheetTitle">
+        <form method="dialog">
+            <div class="modal-header">
+                <h2 id="linkedWorksheetTitle">Choose a worksheet</h2>
+            </div>
+            <div class="modal-body">
+                <label class="modal-label" for="linkedWorksheetSelect">Worksheet</label>
+                <select class="modal-input" id="linkedWorksheetSelect" required autofocus></select>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-cancel" onclick="this.closest('dialog').close()">Cancel</button>
+                <button type="submit" value="import" class="btn btn-primary">Use worksheet</button>
+            </div>
+        </form>
+    </dialog>
+
     <div class="modal-overlay" id="saveConfigModal" role="dialog" aria-modal="true" aria-labelledby="saveConfigTitle" hidden>
         <div class="modal-box" style="max-width:460px">
             <div class="modal-header">
@@ -888,7 +904,7 @@
     <script src="js/config.js?v3"></script>
     <script src="js/permissions.js?v6"></script>
     <script src="js/notifications.js?v7"></script>
-    <script src="js/import-excell.js?v17"></script>
+    <script src="js/import-excell.js?v18"></script>
     <script src="js/tutorial-modal.js?v4"></script>
     <script src="js/guided-tour.js?v6"></script>
 </body>
