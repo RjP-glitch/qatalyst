@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
     <link rel="stylesheet" href="css/school-portal-tracker.css?v4">
     <link rel="stylesheet" href="css/school-portal-notifications.css" />
+    <link rel="stylesheet" href="css/school-portal-sidebar.css?v1">
 </head>
 <body data-portal-mode="separate" data-default-tab="tracker">
 
@@ -95,7 +96,7 @@
                 <p id="pageSubtitle">Live status of your school documents as tracked by the SDO office</p>
             </div>
             <div class="page-header-right">
-                <button class="mobile-menu-btn" onclick="toggleSidebar()">
+                <button class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open navigation" aria-controls="sidebar">
                     <i class="fa-solid fa-bars"></i>
                 </button>
             </div>

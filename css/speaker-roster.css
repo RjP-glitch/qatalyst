@@ -1806,119 +1806,6 @@ tbody td {
     opacity: 1;
 }
 
-/* ── Workshop breadcrumb header ──────────────────────────────────── */
-.ws-breadcrumb {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 18px;
-}
-
-.ws-back-btn {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 8px 14px;
-    background: #f1f5f9;
-    border: 1px solid #e5e7eb;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 700;
-    color: #374151;
-    cursor: pointer;
-    transition: all .15s;
-    font-family: inherit;
-}
-
-.ws-back-btn:hover {
-    background: #e0e7ff;
-    border-color: #a5b4fc;
-    color: #3730a3;
-}
-
-.ws-info-card {
-    background: linear-gradient(90deg, #0a1f3d, #1e3a8a);
-    border-radius: 12px;
-    padding: 18px 22px;
-    color: #fff;
-    margin-bottom: 20px;
-    display: flex;
-    align-items: flex-start;
-    gap: 18px;
-    flex-wrap: wrap;
-}
-
-.ws-info-icon {
-    width: 48px;
-    height: 48px;
-    background: rgba(255, 255, 255, .15);
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 22px;
-    flex-shrink: 0;
-}
-
-.ws-info-body {
-    flex: 1;
-    min-width: 0;
-}
-
-.ws-info-memo {
-    font-size: 11px;
-    font-weight: 800;
-    color: #93c5fd;
-    letter-spacing: .4px;
-    margin-bottom: 4px;
-}
-
-.ws-info-title {
-    font-size: 16px;
-    font-weight: 800;
-    line-height: 1.3;
-    margin-bottom: 6px;
-}
-
-.ws-info-meta {
-    font-size: 12px;
-    color: #bfdbfe;
-}
-
-.ws-pill {
-    flex-shrink: 0;
-    align-self: flex-start;
-    font-size: 11px;
-    font-weight: 800;
-    padding: 4px 12px;
-    border-radius: 20px;
-}
-
-.ws-pill--completed {
-    background: #dcfce7;
-    color: #15803d;
-}
-
-.ws-pill--ongoing {
-    background: #dbeafe;
-    color: #1d4ed8;
-}
-
-.ws-pill--upcoming {
-    background: #fef3c7;
-    color: #92400e;
-}
-
-.ws-pill--cancelled {
-    background: #fee2e2;
-    color: #dc2626;
-}
-
-.ws-pill--all {
-    background: #e0e7ff;
-    color: #3730a3;
-}
-
 /* ── Day Tags ─────────────────────────────────────────────── */
 .speaker-day-tags {
     display: flex;
@@ -2018,4 +1905,9 @@ tbody td {
     .wg-search-wrap {
         width: 100%;
     }
+
+    .main-content .content-area { padding-inline: 16px; }
+    .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .stats-row .stat-card { min-width: 0; padding: 10px; gap: 8px; }
+    .stats-row .stat-icon { display: none; }
 }

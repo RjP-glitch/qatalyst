@@ -11,7 +11,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
-    <link rel="stylesheet" href="css/school-portal-profile.css?v6">
+    <link rel="stylesheet" href="css/school-portal-profile.css?v8">
     <link rel="stylesheet" href="css/school-portal-notifications.css"/>
     <style>
         /* ── Profile page additions ── */
@@ -67,6 +67,7 @@
             box-shadow: 0 0 0 3px rgba(67,97,238,.1);
         }
     </style>
+    <link rel="stylesheet" href="css/school-portal-sidebar.css?v1">
 </head>
 <body data-portal-mode="separate">
 
@@ -149,7 +150,7 @@
                 <p>Your account and school information</p>
             </div>
             <div class="page-header-right">
-                <button class="mobile-menu-btn" onclick="toggleSidebar()">
+                <button class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open navigation" aria-controls="sidebar">
                     <i class="fa-solid fa-bars"></i>
                 </button>
             </div>

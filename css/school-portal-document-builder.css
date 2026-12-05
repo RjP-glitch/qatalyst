@@ -227,6 +227,41 @@
 }
 .builder-back-btn:hover { background: rgba(255, 255, 255, .22); }
 
+.builder-preview-link,
+.builder-editor-link { display: none; }
+
+@media screen and (max-width: 900px) {
+    .top-bar .builder-preview-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 8px;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 700;
+    }
+
+    :is(#builderShell, #tfBuilderShell):has(.cal-preview-hidden, .tf-preview-hidden) .builder-preview-link {
+        display: none;
+    }
+
+    .builder-editor-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        margin-bottom: 8px;
+        color: #2456a4;
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .top-bar :is(.builder-back-btn, .tba-more-btn) {
+        min-width: 44px;
+        min-height: 44px;
+        justify-content: center;
+    }
+}
+
 @media (max-width: 1000px) {
     .saved-docs-toolbar { grid-template-columns: minmax(130px, .85fr) minmax(150px, 1.15fr); }
     .saved-docs-create-btn { grid-column: 1 / -1; justify-self: end; }

@@ -9,9 +9,11 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap">
     <script src="https://kit.fontawesome.com/7b5f352106.js" crossorigin="anonymous"></script>
-    <link rel="stylesheet" href="css/speaker-roster.css?v7">
+    <link rel="stylesheet" href="css/speaker-roster.css?v9">
+    <link rel="stylesheet" href="css/workshop-banner.css?v1">
     <link rel="stylesheet" href="css/notifications.css?v2">
     <link rel="stylesheet" href="css/manual-help-btn.css">
+    <link rel="stylesheet" href="css/sdo-responsive.css?v1">
 </head>
 
 <body>
@@ -156,21 +158,17 @@
                      ══════════════════════════════════════════════════════ -->
                 <div id="viewSpeakers" style="display:none;">
 
-                    <!-- Back button + workshop info card -->
-                    <div class="ws-breadcrumb">
-                        <button class="ws-back-btn" onclick="goBackToWorkshops()">
-                            <i class="fa-solid fa-arrow-left"></i> Back to Programs
+                    <div class="workshop-banner-card">
+                        <button type="button" class="workshop-banner-back" onclick="goBackToWorkshops()" aria-label="Back to All Programs" title="Back to All Programs">
+                            <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
                         </button>
-                    </div>
-
-                    <div class="ws-info-card">
-                        <div class="ws-info-icon"><i class="fa-solid fa-person-chalkboard"></i></div>
-                        <div class="ws-info-body">
-                            <div class="ws-info-memo" id="wsMemo"></div>
-                            <div class="ws-info-title" id="wsTitle">Workshop Title</div>
-                            <div class="ws-info-meta" id="wsDates"></div>
+                        <div class="workshop-banner-icon" aria-hidden="true"><i class="fa-solid fa-person-chalkboard"></i></div>
+                        <div class="workshop-banner-meta">
+                            <div class="workshop-banner-organizer" id="wsMemo"></div>
+                            <div class="workshop-banner-title" id="wsTitle">Workshop Title</div>
+                            <div class="workshop-banner-info" id="wsDates"></div>
                         </div>
-                        <span class="ws-pill" id="wsStatus">Status</span>
+                        <span class="workshop-banner-badge" id="wsStatus">Status</span>
                     </div>
 
                     <!-- Stats Row -->
@@ -388,7 +386,7 @@
     <script src="js/config.js?v3"></script>
     <script src="js/permissions.js?v6"></script>
     <script src="js/notifications.js?v7"></script>
-    <script src="js/speaker-roster.js?v5"></script>
+    <script src="js/speaker-roster.js?v6"></script>
 </body>
 
 </html>

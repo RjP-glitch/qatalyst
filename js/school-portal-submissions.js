@@ -217,14 +217,15 @@ function renderSubRow(sub) {
         </button>`;
     }
 
-    return `<tr>
-        <td><div class="sub-title-cell">${sub.title || sub.file_name || 'Untitled'}</div></td>
-        <td>${getTypeBadge(sub.type)}</td>
-        <td><span class="sub-date">${formatDate(sub.submitted_at)}</span></td>
-        <td><div class="ind-track">${getIndTrack(sub.indorsement_count)}</div></td>
-        <td>${getStatusBadge(sub.status)}</td>
-        <td style="font-size:12px;color:#6b7280;max-width:180px;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeText(sub.remarks || '—')}</td>
-        <td>
+    return `<tr class="submission-row" role="row">
+        <td class="submission-title" role="cell"><div class="sub-title-cell">${escapeText(sub.title || sub.file_name || 'Untitled')}</div></td>
+        <td role="cell"><span class="submission-field-label" aria-hidden="true">Type</span>${getTypeBadge(sub.type)}</td>
+        <td role="cell"><span class="submission-field-label" aria-hidden="true">Date submitted</span><span class="sub-date">${formatDate(sub.submitted_at)}</span></td>
+        <td role="cell"><span class="submission-field-label" aria-hidden="true">Endorsements</span><div class="ind-track">${getIndTrack(sub.indorsement_count)}</div></td>
+        <td role="cell"><span class="submission-field-label" aria-hidden="true">Status</span>${getStatusBadge(sub.status)}</td>
+        <td class="submission-remarks" role="cell"><span class="submission-field-label" aria-hidden="true">Remarks</span><div class="submission-remarks-text">${escapeText(sub.remarks || '-')}</div></td>
+        <td class="submission-actions" role="cell">
+            <span class="submission-field-label" aria-hidden="true">Actions</span>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 ${editBtn}
                 ${deleteBtn}
@@ -331,7 +332,7 @@ async function loadSubmissions() {
     } catch (err) {
         console.error('loadSubmissions error:', err);
         const tbody = document.getElementById('allSubmissionsBody');
-        if (tbody) tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state">
+        if (tbody) tbody.innerHTML = `<tr role="row"><td colspan="7" role="cell"><div class="empty-state">
             <i class="fa-solid fa-triangle-exclamation"></i>
             <p>Could not load submissions. Please refresh.</p>
         </div></td></tr>`;
@@ -345,7 +346,7 @@ async function loadSubmissions() {
 function setSubmissionsLoading(on) {
     const tbody = document.getElementById('allSubmissionsBody');
     if (!tbody || !on) return;
-    tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state">
+    tbody.innerHTML = `<tr role="row"><td colspan="7" role="cell"><div class="empty-state">
         <i class="fa-solid fa-spinner fa-spin"></i><p>Loading submissions...</p>
     </div></td></tr>`;
 }
@@ -372,7 +373,7 @@ function renderAllSubmissions() {
             : currentFilter === 'all'
                 ? 'No submissions found.'
                 : `No ${DOC_TYPE_CONFIG[currentFilter]?.label ?? currentFilter} submissions found.`;
-        tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state">
+        tbody.innerHTML = `<tr role="row"><td colspan="7" role="cell"><div class="empty-state">
             <i class="fa-solid fa-folder-open"></i><p>${msg}</p>
         </div></td></tr>`;
         return;

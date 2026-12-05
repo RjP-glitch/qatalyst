@@ -7,8 +7,8 @@
     <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;0,700;1,400;1,600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-    <link rel="stylesheet" href="css/school-portal-document-builder.css?v3" />
-    <link rel="stylesheet" href="css/school-portal-tuition.css?v19" />
+<link rel="stylesheet" href="css/school-portal-document-builder.css?v4" />
+<link rel="stylesheet" href="css/school-portal-tuition.css?v20" />
     <link rel="stylesheet" href="css/school-portal-notifications.css" />
     <style>
 /* ═══════════════════════════════════════════════════════════════════
@@ -325,6 +325,7 @@
 .sig-modal-save   { padding:8px 18px; border-radius:7px; background:#2456a4; color:#fff; border:none; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; }
 .sig-modal-save:hover { background:#1d4ed8; }
     </style>
+    <link rel="stylesheet" href="css/school-portal-sidebar.css?v1">
 </head>
 <body>
 <div class="main-container">
@@ -379,7 +380,7 @@
                 <p>Manage your tuition fee documents and build new submissions</p>
             </div>
             <div class="page-header-right">
-                <button class="mobile-menu-btn" onclick="toggleSidebar()"><i class="fa-solid fa-bars"></i></button>
+                <button class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open navigation" aria-controls="sidebar"><i class="fa-solid fa-bars"></i></button>
             </div>
         </div>
 
@@ -416,7 +417,7 @@
         <div id="tfBuilderShell" style="display:none;flex:1;flex-direction:column;min-height:0;overflow:hidden;">
 
             <!-- TOP BAR -->
-            <div class="top-bar">
+            <div class="top-bar" id="tfEditorTop" tabindex="-1">
                 <div class="top-bar-left">
                     <button class="builder-back-btn" onclick="backToTuitionDocs()" title="Back to My Documents" aria-label="Back to My Documents">
                         <i class="fa-solid fa-arrow-left"></i>
@@ -428,6 +429,7 @@
                     </div>
                 </div>
                 <div class="top-bar-actions">
+                    <a class="builder-preview-link" href="#tfPreviewPanel">Preview</a>
                     <button class="tba-btn tba-ghost tf-toolbar-desktop" id="tfBtnTogglePreview" onclick="toggleTuitionPreview()" title="Hide document preview">
                         <i class="fa-solid fa-eye-slash" id="tfTogglePreviewIcon"></i> <span id="tfTogglePreviewLabel">Hide Preview</span>
                     </button>
@@ -486,12 +488,14 @@
                         </div>
                     </div>
                     <div class="doc-side-nav-label">Documents</div>
-                    <button class="dsn-btn active" id="tfNavCover"     onclick="tfSwitchPage('cover')">     <i class="fa-solid fa-file-lines"></i>      Cover / Type</button>
-                    <button class="dsn-btn"         id="tfNavInfo"      onclick="tfSwitchPage('info')">      <i class="fa-solid fa-school"></i>          School Info</button>
-                    <button class="dsn-btn"         id="tfNavBreakdown" onclick="tfSwitchPage('breakdown')"> <i class="fa-solid fa-table-list"></i>      Breakdown of Fees</button>
-                    <button class="dsn-btn"         id="tfNavComparative" onclick="tfSwitchPage('comparative')"><i class="fa-solid fa-arrow-right-arrow-left"></i> Comparative Schedule</button>
-                    <button class="dsn-btn"         id="tfNavSHS"       onclick="tfSwitchPage('shs')">       <i class="fa-solid fa-graduation-cap"></i>  SHS Certification</button>
-                    <button class="dsn-btn"         id="tfNavReview"    onclick="tfSwitchPage('review')">    <i class="fa-solid fa-magnifying-glass"></i> Review</button>
+                    <div class="tf-doc-nav-pages">
+                        <button class="dsn-btn active" id="tfNavCover"     onclick="tfSwitchPage('cover')">     <i class="fa-solid fa-file-lines"></i>      Cover / Type</button>
+                        <button class="dsn-btn"         id="tfNavInfo"      onclick="tfSwitchPage('info')">      <i class="fa-solid fa-school"></i>          School Info</button>
+                        <button class="dsn-btn"         id="tfNavBreakdown" onclick="tfSwitchPage('breakdown')"> <i class="fa-solid fa-table-list"></i>      Breakdown of Fees</button>
+                        <button class="dsn-btn"         id="tfNavComparative" onclick="tfSwitchPage('comparative')"><i class="fa-solid fa-arrow-right-arrow-left"></i> Comparative Schedule</button>
+                        <button class="dsn-btn"         id="tfNavSHS"       onclick="tfSwitchPage('shs')">       <i class="fa-solid fa-graduation-cap"></i>  SHS Certification</button>
+                        <button class="dsn-btn"         id="tfNavReview"    onclick="tfSwitchPage('review')">    <i class="fa-solid fa-magnifying-glass"></i> Review</button>
+                    </div>
                     <div class="doc-side-nav-label" style="margin-top:8px;">Actions</div>
                     <button class="dsn-action-btn dsn-save-continue-btn" onclick="saveDraft(currentStep)">
                         <i class="fa-solid fa-floppy-disk"></i> Save Draft
@@ -684,7 +688,8 @@
                 </div><!-- /form-panel -->
 
                 <!-- PREVIEW PANEL -->
-                <div class="preview-panel" id="tfPreviewPanel">
+                <div class="preview-panel" id="tfPreviewPanel" tabindex="-1">
+                    <a class="builder-editor-link" href="#tfEditorTop">Back to editor</a>
 
                     <!-- PAGE: COVER / TYPE SELECT -->
                     <div class="tf-doc-page active" id="tfPgCover">

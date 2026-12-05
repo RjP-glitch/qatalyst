@@ -12,8 +12,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
-    <link rel="stylesheet" href="css/school-portal-submissions.css?v8">
+    <link rel="stylesheet" href="css/school-portal-submissions.css?v9">
     <link rel="stylesheet" href="css/school-portal-notifications.css" />
+    <link rel="stylesheet" href="css/school-portal-sidebar.css?v1">
 </head>
 <body data-portal-mode="separate" data-default-tab="submissions">
 
@@ -98,7 +99,7 @@
                 <p id="pageSubtitle">Track the status of all submitted documents</p>
             </div>
             <div class="page-header-right">
-                <button class="mobile-menu-btn" onclick="toggleSidebar()">
+                <button class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open navigation" aria-controls="sidebar">
                     <i class="fa-solid fa-bars"></i>
                 </button>
             </div>
@@ -122,7 +123,7 @@
                     </div>
                     <div class="sub-search-wrap">
                         <i class="fa-solid fa-magnifying-glass"></i>
-                        <input id="subSearchInput" type="search" placeholder="Search submissions"
+                        <input id="subSearchInput" type="search" placeholder="Search submissions" aria-label="Search submissions"
                             oninput="handleSubSearch(this.value)">
                     </div>
                     <div class="upload-btn-group">
@@ -139,21 +140,21 @@
                 </div>
 
                 <div class="dash-card">
-                    <div class="dash-card-body" style="padding:0;">
-                        <table class="submissions-table">
-                            <thead>
-                                <tr>
-                                    <th>Document</th>
-                                    <th>Type</th>
-                                    <th>Date Submitted</th>
-                                    <th>Endorsements</th>
-                                    <th>Status</th>
-                                    <th>Remarks</th>
-                                    <th>Actions</th>
+                    <div class="dash-card-body submissions-table-frame">
+                        <table class="submissions-table" role="table" aria-label="Submitted documents">
+                            <thead role="rowgroup">
+                                <tr role="row">
+                                    <th scope="col" role="columnheader">Document</th>
+                                    <th scope="col" role="columnheader">Type</th>
+                                    <th scope="col" role="columnheader">Date Submitted</th>
+                                    <th scope="col" role="columnheader">Endorsements</th>
+                                    <th scope="col" role="columnheader">Status</th>
+                                    <th scope="col" role="columnheader">Remarks</th>
+                                    <th scope="col" role="columnheader">Actions</th>
                                 </tr>
                             </thead>
-                            <tbody id="allSubmissionsBody">
-                                <tr><td colspan="7">
+                            <tbody id="allSubmissionsBody" role="rowgroup">
+                                <tr role="row"><td colspan="7" role="cell">
                                     <div class="empty-state">
                                         <i class="fa-solid fa-spinner fa-spin"></i>
                                         <p>Loading...</p>
@@ -214,7 +215,7 @@
 
 <script src="js/config.js?v5"></script>
 <script src="js/school-portal-permissions.js"></script>
-<script src="js/school-portal-submissions.js?v14"></script>
+<script src="js/school-portal-submissions.js?v15"></script>
 <script src="js/school-portal-notifications.js?v3"></script>
 
 </body>

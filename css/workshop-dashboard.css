@@ -2236,21 +2236,17 @@ body {
         overflow-y: auto;
     }
 
-    /* Fix header to top so it never scrolls away */
+    /* Keep the toolbar in flow so the banner starts below it. */
     .page-header {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
+        flex-shrink: 0;
         z-index: 150;
         flex-wrap: nowrap;
         padding: 8px 12px;
         gap: 8px;
         min-height: unset;
     }
-    /* Push content below the fixed header */
     .content-section {
-        padding-top: 64px;
+        padding-top: 0;
     }
 
     /* Header layout: [← back] [← Day1 →] [☰] all on one row */

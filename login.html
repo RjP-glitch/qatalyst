@@ -151,6 +151,8 @@
             white-space: nowrap;
         }
 
+        .hdr-actions { display: flex; align-items: center; gap: 8px; }
+
         /* toggle */
         .tgl-w { display: flex; align-items: center; gap: 6px; }
         .tgl-ic { font-size: .75rem; color: rgba(255,255,255,.7); }
@@ -575,6 +577,10 @@
 
         /* ── Responsive ── */
         @media (max-width: 720px) {
+            .hdr { gap: 8px; padding-inline: 12px; }
+            .hdr .logo { gap: 7px; }
+            .hdr .btn-g { flex: 0 0 auto; padding-inline: 10px; }
+            .tgl-w .tgl-ic { display: none; }
             .login-card { grid-template-columns: 1fr; }
             .brand-panel {
                 padding: 2rem 1.75rem 1.5rem;
@@ -603,7 +609,7 @@
             <div class="lmark">Q</div>
             <span class="lname">QATALYST</span>
         </a>
-        <div style="display:flex;align-items:center;gap:10px;">
+        <div class="hdr-actions">
             <div class="tgl-w">
                 <i class="fas fa-moon tgl-ic" aria-hidden="true"></i>
                 <label class="tgl" aria-label="Toggle light/dark theme">

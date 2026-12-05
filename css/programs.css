@@ -867,6 +867,22 @@ tbody td {
     text-decoration: none;
 }
 
+.linked-imports-heading,
+.linked-import-row,
+.linked-import-date,
+.linked-import-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.linked-imports-heading { justify-content: space-between; margin-bottom: 10px; }
+.linked-import-row { align-items: flex-start; justify-content: space-between; }
+.linked-import-info { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.linked-import-date { margin-top: 5px; }
+.linked-import-date input { min-width: 0; max-width: 100%; }
+
 .btn-cancel {
     padding: 10px 20px;
     background: #f3f4f6;
@@ -948,7 +964,7 @@ tbody td {
 /* Form */
 .form-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
 }
 
@@ -956,6 +972,7 @@ tbody td {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-width: 0;
 }
 
 .form-group.full-width {
@@ -971,6 +988,8 @@ tbody td {
 .form-group input,
 .form-group select,
 .form-group textarea {
+    min-width: 0;
+    max-width: 100%;
     padding: 10px 14px;
     border: 1px solid #d1d5db;
     border-radius: 8px;
@@ -1716,7 +1735,7 @@ tbody td {
     margin-bottom: 12px;
 }
 
-.view-details strong {
+.view-details > p > strong:first-child {
     color: #1e3a8a;
     min-width: 150px;
     display: inline-block;
@@ -1829,7 +1848,7 @@ tbody td {
 
     .form-grid,
     .speaker-form-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     #editRecordModal .form-grid {
@@ -2696,17 +2715,55 @@ tbody td {
 
 @media (max-width: 600px) {
     .view-modal-tabs {
-        flex-direction: column;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        margin-bottom: 12px;
     }
 
     .view-tab-btn {
-        width: 100%;
-        justify-content: center;
+        flex: 0 0 auto;
+        min-height: 44px;
+        margin-bottom: 0;
+        padding-inline: 10px;
     }
 
     .monitoring-stats-grid {
         grid-template-columns: 1fr;
     }
+
+    :is(#programModal, #viewProgramModal) { padding: 10px; }
+    :is(#programModal, #viewProgramModal) .modal-content {
+        min-width: 0;
+        max-height: calc(100dvh - 20px);
+        max-height: calc(100dvh - 20px - env(safe-area-inset-bottom));
+    }
+    :is(#programModal, #viewProgramModal) :is(.modal-header, .modal-body, .modal-footer) { padding: 12px 14px; }
+    :is(#programModal, #viewProgramModal) .modal-header { align-items: flex-start; gap: 8px; }
+    :is(#programModal, #viewProgramModal) .modal-header h2 { min-width: 0; font-size: 17px; overflow-wrap: anywhere; }
+    :is(#programModal, #viewProgramModal) .close-btn { flex: 0 0 44px; width: 44px; height: 44px; }
+    #viewModalTitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    .view-details { line-height: 1.5; overflow-wrap: anywhere; }
+    .view-details > p > strong:first-child { display: block; min-width: 0; }
+
+    #viewProgramModal .modal-footer {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+    #viewProgramModal .modal-footer > :is(button, a) {
+        justify-content: center;
+        min-height: 44px;
+        padding: 6px;
+        font-size: 12px;
+        text-align: center;
+        white-space: normal;
+    }
+    #programForm .form-grid { gap: 14px; }
+    #programForm .form-group :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { min-height: 44px; }
+    .linked-import-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .linked-import-actions > :is(a, button),
+    .linked-import-date > :is(input, button) { min-height: 36px; }
+    .linked-import-actions > a { display: inline-flex; align-items: center; gap: 4px; }
 }
 
 /* ===== EVAL PREVIEW MODAL ===== */
@@ -3910,19 +3967,27 @@ button[onclick="closeEditRecordModal()"]:hover {
     }
 
     .controls-actions {
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: auto repeat(2, minmax(0, 1fr));
         gap: 8px;
     }
 
     .controls-actions .btn-secondary,
     .controls-actions .btn-primary {
+        min-width: 0;
+        min-height: 44px;
         padding: 9px 10px;
         font-size: 12px;
+        white-space: normal;
     }
 
     .layout-toggle {
         flex-shrink: 0;
     }
+
+    .date-filter-group { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); }
+    .date-filter-group input[type="date"] { width: 100%; min-width: 0; }
+    .date-filter-group .btn-clear-filter { grid-column: 1 / -1; justify-self: start; }
 }
 /* ── Sidebar Page Tools section (mobile-only, hidden on desktop) ── */
 .sidebar-page-tools {

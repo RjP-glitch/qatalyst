@@ -32,6 +32,8 @@
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
 }
 
+.audit-filters > summary { display: none; }
+
 .filter-grid {
     display: grid;
     grid-template-columns: 2fr repeat(3, 1fr) repeat(2, 1fr);
@@ -422,9 +424,79 @@
     #auditContent { padding: 12px; }
 
     .filter-actions {
-        flex-direction: column;
-        align-items: stretch;
+        flex-wrap: wrap;
     }
 
     #exportCsvBtn { margin-left: 0; }
+
+    .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .filter-field :is(input, select) { min-width: 0; }
+}
+
+@media (max-width: 800px) {
+    .audit-filters { padding-block: 0; }
+    .audit-filters[open] { padding-bottom: 16px; }
+    .audit-filters > summary {
+        display: list-item;
+        padding: 12px 0;
+        min-height: 44px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #2456a4;
+        cursor: pointer;
+    }
+
+    #auditContent .table-card { flex-shrink: 0; max-height: none; overflow: visible; }
+    .audit-table,
+    .audit-table tbody,
+    .audit-table td[colspan] { display: block; }
+
+    .audit-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .audit-table .audit-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+        gap: 8px 12px;
+        padding: 14px;
+        border-bottom: 1px solid #e2e8f0;
+    }
+
+    .audit-table .audit-row td {
+        min-width: 0;
+        max-width: none;
+        padding: 0;
+        border: none;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .audit-row :is(.user-cell, .action-chip, .status-pill) { flex-wrap: wrap; white-space: normal; }
+    .audit-row :is(.audit-desc, .expand-cell) { grid-column: 1 / -1; }
+    .audit-row.open { background: #f1f5f9; }
+    .audit-table tbody > tr:not(.audit-row, .detail-row) { display: block; }
+    .audit-table .detail-row.open { display: block; }
+    .audit-table .detail-panel { grid-template-columns: minmax(0, 1fr); }
+    .audit-table .detail-value { overflow-wrap: anywhere; }
+}
+
+.audit-detail-toggle {
+    border: 0;
+    background: transparent;
+    color: #2456a4;
+    font: inherit;
+    cursor: pointer;
+    min-width: 36px;
+    min-height: 36px;
+}
+.audit-detail-toggle span { display: none; }
+@media (max-width: 600px) {
+    .audit-detail-toggle { min-height: 44px; }
+    .audit-detail-toggle span { display: inline; margin-left: 5px; }
 }

@@ -13,7 +13,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
-    <link rel="stylesheet" href="css/certificates.css?v4">
+    <link rel="stylesheet" href="css/certificates.css?v6">
+    <link rel="stylesheet" href="css/workshop-banner.css?v1">
     <link rel="stylesheet" href="css/notifications.css?v2">
     <link rel="stylesheet" href="css/manual-help-btn.css">
 
@@ -141,19 +142,6 @@
         }
         .wg-card:hover .wg-card-arrow { opacity: 1; }
 
-        /* ── Workshop breadcrumb header ───────────────────────────────────── */
-        .ws-header-row { display: flex; align-items: stretch; margin-bottom: 20px; }
-        .ws-back-btn {
-            display: flex; align-items: center; justify-content: center;
-            width: 40px; height: 40px; flex-shrink: 0; padding: 0;
-            background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
-            border-radius: 10px;
-            font-size: 15px; font-weight: 700; color: #fff; cursor: pointer;
-            transition: all .15s; font-family: inherit;
-        }
-        .ws-back-btn:hover { background: rgba(255,255,255,0.20); border-color: rgba(255,255,255,0.32); }
-        .ws-header-row .workshop-banner-card { flex: 1; min-width: 0; margin-bottom: 0; }
-
         /* ── Recipients table: fixed height, frozen header ──────────────────
            Previous approach used position:sticky on <th>, but that combo
            (sticky + table cells) is buggy across browsers — in testing it
@@ -256,6 +244,7 @@
             .wg-search-wrap { width: 100%; }
         }
     </style>
+    <link rel="stylesheet" href="css/sdo-responsive.css?v1">
 </head>
 
 <body>
@@ -739,19 +728,17 @@ SDO Baliwag SMME</textarea>
                     <!-- VIEW B: PARTICIPANTS -->
                     <div id="viewParticipants" style="display:none;">
 
-                        <div class="ws-header-row">
-                            <div class="workshop-banner-card">
-                                <button class="ws-back-btn" onclick="goBackToWorkshops()" title="Back to All Programs">
-                                    <i class="fa-solid fa-arrow-left"></i>
-                                </button>
-                                <div class="workshop-banner-icon"><i class="fa-solid fa-award"></i></div>
-                                <div class="workshop-banner-meta">
-                                    <div class="workshop-banner-organizer" id="wsMemo"></div>
-                                    <div class="workshop-banner-title" id="wsTitle"></div>
-                                    <div class="workshop-banner-info" id="wsDates"></div>
-                                </div>
-                                <span class="workshop-banner-badge" id="wsStatus"></span>
+                        <div class="workshop-banner-card">
+                            <button type="button" class="workshop-banner-back" onclick="goBackToWorkshops()" aria-label="Back to All Programs" title="Back to All Programs">
+                                <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+                            </button>
+                            <div class="workshop-banner-icon" aria-hidden="true"><i class="fa-solid fa-award"></i></div>
+                            <div class="workshop-banner-meta">
+                                <div class="workshop-banner-organizer" id="wsMemo"></div>
+                                <div class="workshop-banner-title" id="wsTitle"></div>
+                                <div class="workshop-banner-info" id="wsDates"></div>
                             </div>
+                            <span class="workshop-banner-badge" id="wsStatus"></span>
                         </div>
 
                         <!-- STATS -->

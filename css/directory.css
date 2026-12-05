@@ -541,7 +541,16 @@
 
 /* ── Responsive ────────────────────────────────────────────────────────── */
 @media (max-width: 768px) {
-    .dir-stat-card   { min-width: 100px; padding: 10px 12px; }
+    .dir-stats {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .dir-stat-card { min-width: 0; gap: 8px; padding: 10px; }
+    .dir-stat-card:first-child { grid-column: 1 / -1; }
+    .dir-stat-card > :last-child { min-width: 0; }
+    .dir-stat-icon { width: 30px; height: 30px; font-size: 14px; }
+    .dir-stat-label { overflow-wrap: anywhere; }
     .dir-section-full { display: none; }
     .col-pos         { display: none; }
     .dir-table       { font-size: 12px; }

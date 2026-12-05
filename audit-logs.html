@@ -7,10 +7,11 @@
     <title>QATALYST - Audit Logs</title>
     <script src="https://kit.fontawesome.com/7b5f352106.js" crossorigin="anonymous"></script>
     <link rel="stylesheet" href="css/user-management.css?v3">
-    <link rel="stylesheet" href="css/audit-logs.css?v3">
+    <link rel="stylesheet" href="css/audit-logs.css?v4">
     <link rel="stylesheet" href="css/notifications.css?v2">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/sdo-responsive.css?v1">
 </head>
 
 <body>
@@ -135,7 +136,8 @@
                     Review actions from both sides. Expand an entry to compare changes, or export a copy for review.
                 </div>
 
-                <div class="audit-filters">
+                <details class="audit-filters" id="auditFilters" open>
+                    <summary>Filter audit logs</summary>
                     <div class="filter-grid">
                         <div class="filter-field">
                             <label for="searchInput">Search</label>
@@ -210,25 +212,25 @@
                             <i class="fa-solid fa-file-csv"></i> Export CSV
                         </button>
                     </div>
-                </div>
+                </details>
 
                 <div class="table-card">
-                    <table class="audit-table">
-                        <thead>
-                            <tr>
-                                <th>Timestamp</th>
-                                <th>User</th>
-                                <th>School</th>
-                                <th>Event</th>
-                                <th>Status</th>
-                                <th>IP Address</th>
-                                <th>Description</th>
-                                <th class="th-expand"></th>
+                    <table class="audit-table" role="table" aria-label="Audit logs">
+                        <thead role="rowgroup">
+                            <tr role="row">
+                                <th scope="col" role="columnheader">Timestamp</th>
+                                <th scope="col" role="columnheader">User</th>
+                                <th scope="col" role="columnheader">School</th>
+                                <th scope="col" role="columnheader">Event</th>
+                                <th scope="col" role="columnheader">Status</th>
+                                <th scope="col" role="columnheader">IP Address</th>
+                                <th scope="col" role="columnheader">Description</th>
+                                <th scope="col" role="columnheader" class="th-expand" aria-label="Details"></th>
                             </tr>
                         </thead>
-                        <tbody id="auditBody">
-                            <tr>
-                                <td colspan="8">
+                        <tbody id="auditBody" role="rowgroup">
+                            <tr role="row">
+                                <td colspan="8" role="cell">
                                     <div class="empty-state">
                                         <i class="fa-solid fa-spinner fa-spin"></i>
                                         <h3>Loading logs…</h3>
@@ -249,7 +251,7 @@
     <script src="js/config.js?v3"></script>
     <script src="js/permissions.js?v6"></script>
     <script src="js/audit-details.js?v1"></script>
-    <script src="js/audit-logs.js?v13"></script>
+    <script src="js/audit-logs.js?v14"></script>
 </body>
 
 </html>

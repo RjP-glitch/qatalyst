@@ -1,0 +1,108 @@
+/* Mobile SDO shell, based on All Documents Submitted. */
+@media screen and (max-width: 800px) {
+    .main-content > .page-header {
+        display: flex;
+        flex: 0 0 auto;
+        flex-flow: column nowrap;
+        align-items: stretch;
+        gap: 12px;
+        padding: 14px 16px;
+        min-width: 0;
+    }
+
+    .main-content > .page-header .page-header-left {
+        flex: 0 0 auto;
+        min-width: 0;
+        max-width: none;
+        overflow: visible;
+    }
+
+    .main-content > .page-header .page-header-left h1 {
+        font-size: 17px;
+        font-weight: 800;
+        margin-bottom: 2px;
+    }
+
+    .main-content > .page-header .page-header-left p {
+        font-size: 12px;
+        line-height: 1.4;
+        opacity: .8;
+    }
+
+    .main-content > .page-header .page-header-left :is(h1, p) {
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
+
+    .main-content > .page-header .page-header-right {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        width: 100%;
+        gap: 8px;
+        margin: 0;
+    }
+
+    .page-header-right :is(.mobile-menu-btn, .notification-bell) {
+        width: 44px;
+        height: 44px;
+        padding: 0;
+    }
+
+    .page-header-right .manual-help-btn { min-height: 44px; }
+    .page-header-right .mobile-menu-btn { order: 0; }
+    .page-header-right .notification-container { order: 1; }
+
+    .page-header-right .notification-dropdown {
+        right: 0;
+        width: min(360px, calc(100vw - 32px));
+        max-height: min(480px, calc(100dvh - 160px));
+    }
+
+    .main-content > .page-header.page-header--inline {
+        flex-flow: row nowrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 16px 6px 8px;
+    }
+
+    .page-header.page-header--inline .page-header-left {
+        flex: 1 1 auto;
+    }
+
+    .page-header.page-header--inline .page-header-right {
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+        width: auto;
+    }
+
+    .sidebar.mobile-open {
+        height: 100dvh;
+        min-height: 0;
+        max-height: 100dvh;
+        max-width: calc(100% - 44px);
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        padding-bottom: max(16px, env(safe-area-inset-bottom)) !important;
+    }
+
+    .sidebar.mobile-open > * { flex-shrink: 0; }
+
+    .sidebar.mobile-open .sidebar-logout-btn {
+        width: 100%;
+        min-height: 44px;
+        margin: 10px 0 0;
+    }
+}
+
+@media screen and (max-width: 800px) and (min-height: 480px) {
+    .sidebar.mobile-open > .nav-menu {
+        flex: 1 1 auto;
+        min-height: 100px;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+    }
+}

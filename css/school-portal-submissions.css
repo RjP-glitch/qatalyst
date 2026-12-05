@@ -531,6 +531,11 @@ body {
 }
 
 /* â”€â”€ Submissions Table â”€â”€ */
+.submissions-table-frame {
+    padding: 0;
+    overflow-x: auto;
+}
+
 .submissions-table {
     width: 100%;
     border-collapse: collapse;
@@ -574,6 +579,14 @@ body {
 .sub-date {
     color: #6b7280;
     font-size: 12px;
+}
+
+.submission-remarks-text {
+    color: #6b7280;
+    font-size: 12px;
+    max-width: 180px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 /* Status badges */
@@ -2796,22 +2809,88 @@ body {
     transform: translateY(-1px);
 }
 
+.submission-field-label { display: none; }
+
+@media (max-width: 1050px) {
+    .submissions-table,
+    .submissions-table tbody { display: block; }
+
+    .submissions-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .submissions-table tr { display: block; }
+    .submissions-table td[colspan] { display: block; }
+
+    .submissions-table .submission-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px 12px;
+        padding: 14px;
+    }
+
+    .submission-row + .submission-row { border-top: 1px solid #e5e7eb; }
+
+    .submissions-table .submission-row td {
+        padding: 0;
+        border: 0;
+        min-width: 0;
+    }
+
+    .submission-row .sub-title-cell {
+        max-width: none;
+        font-size: 14px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .submission-row .submission-title,
+    .submission-row .submission-remarks,
+    .submission-row .submission-actions { grid-column: 1 / -1; }
+
+    .submission-row .submission-remarks-text { max-width: none; }
+
+    .submission-field-label {
+        display: block;
+        margin-bottom: 3px;
+        color: #6b7280;
+        font-size: 11px;
+        font-weight: 600;
+    }
+
+    .submission-actions .btn { min-width: 44px; min-height: 44px; }
+}
+
 @media (max-width: 640px) {
     .submissions-toolbar {
         align-items: stretch;
         flex-direction: column;
     }
-    .submission-type-select-wrap {
-        flex: 1 1 auto;
+    .submissions-toolbar .submission-type-select-wrap,
+    .submissions-toolbar .sub-search-wrap {
+        flex: 0 0 auto;
         width: 100%;
     }
+    .submission-type-select-wrap select,
+    .sub-search-wrap { height: 44px; }
+    .submission-type-select-wrap select,
+    .sub-search-wrap input { font-size: 16px; }
     .upload-btn-group {
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         align-items: stretch;
-        width: 100%;
         margin-left: 0;
     }
     .upload-btn-group .btn {
         justify-content: center;
+        min-height: 44px;
+        padding: 6px;
+        font-size: 12px;
+        text-align: center;
+        white-space: normal;
     }
 }

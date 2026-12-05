@@ -4224,7 +4224,7 @@ body {
 }
 
 /* ── RESPONSIVE ── */
-@media(max-width:900px) {
+@media screen and (max-width:900px) {
 	.main-content {
 		height: auto;
 		min-height: 100vh
@@ -4232,7 +4232,7 @@ body {
 
 	.workspace {
 		flex-direction: column;
-		overflow: auto
+		overflow: visible
 	}
 
 	.form-panel {
@@ -4241,13 +4241,14 @@ body {
 		min-width: 0;
 		max-width: none;
 		height: auto;
-		max-height: 42vh;
+		overflow: visible;
 		border-right: none;
 		border-top: 1px solid #e5e7eb
 	}
 
 	.preview-panel {
 		order: 2;
+		flex: 0 0 auto;
 		height: auto;
 		padding: 12px;
 		overflow: auto
@@ -4346,6 +4347,7 @@ body {
 .cal-final-submit-btn:hover { background: linear-gradient(135deg, #166534, #15803d) !important; }
 .cal-final-submit-btn:disabled { opacity: .5; cursor: not-allowed; }
 .workspace.cal-preview-hidden .preview-panel { display: none; }
+.cal-doc-nav-pages { display: contents; }
 .workspace.cal-preview-hidden .form-panel {
     flex: 1;
     width: auto;
@@ -4365,10 +4367,10 @@ body {
     box-shadow: 0 1px 3px rgba(15, 23, 42, .05);
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
     .cal-toolbar-desktop { display: none !important; }
     .cal-toolbar-more { display: block; }
-    .cal-toolbar-more .tba-more-btn { min-width: 36px; justify-content: center; }
+    .cal-toolbar-more .tba-more-btn { min-width: 44px; }
 }
 
 @media (max-width: 900px) {
@@ -4383,8 +4385,19 @@ body {
         border-right: 0;
         border-bottom: 1px solid #e5e7eb;
     }
-    .doc-side-nav > .dsn-btn,
     .doc-side-nav > .doc-side-nav-label { display: none; }
+    .cal-doc-nav-pages {
+        display: flex;
+        min-width: 0;
+        gap: 4px;
+        overflow-x: auto;
+    }
+    .cal-doc-nav-pages .dsn-btn {
+        width: auto;
+        min-height: 44px;
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
     .cal-nav-actions { width: 100%; }
     .workspace.cal-preview-hidden .form-panel { max-height: none; }
 }

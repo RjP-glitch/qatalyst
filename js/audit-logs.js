@@ -7,6 +7,13 @@ let hasAccess = false;
 let expandedMenus = {};
 
 window.addEventListener('DOMContentLoaded', async () => {
+    const filters = document.getElementById('auditFilters');
+    if (filters) {
+        const compactLayout = window.matchMedia('(max-width: 800px)');
+        const updateFilters = () => { filters.open = !compactLayout.matches; };
+        updateFilters();
+        compactLayout.addEventListener('change', updateFilters);
+    }
     await checkAuthentication();
     bindEvents();
     if (hasAccess) {
@@ -268,11 +275,11 @@ function renderTable(rows) {
         const description = row.description || '-';
 
         return `
-            <tr class="audit-row" id="row-${row.id}" onclick="toggleDetail(${row.id})">
-                <td>
+            <tr class="audit-row" role="row" id="row-${row.id}" onclick="toggleDetail(${row.id})">
+                <td role="cell">
                     <div class="ts-relative" title="${escapeAttr(formatDate(row.created_at))}">${escapeHtml(formatRelative(row.created_at))}</div>
                 </td>
-                <td>
+                <td role="cell">
                     <div class="user-cell">
                         <span class="mono">#${row.user_id ?? '-'}</span>
                         <span>${escapeHtml(row.actor_name || 'Historical user')}</span>
@@ -280,18 +287,22 @@ function renderTable(rows) {
                         <span class="role-badge">${escapeHtml(row.role || '-')}</span>
                     </div>
                 </td>
-                <td class="audit-school" title="${escapeAttr(schoolLabel)}">${escapeHtml(schoolLabel)}</td>
-                <td class="event-cell">
+                <td role="cell" class="audit-school" title="${escapeAttr(schoolLabel)}">${escapeHtml(schoolLabel)}</td>
+                <td role="cell" class="event-cell">
                     <span class="action-chip">${escapeHtml(row.action || '-')}</span>
                     <div class="event-module">${escapeHtml(row.module || '-')}</div>
                 </td>
-                <td><span class="status-pill ${statusClass}"><i class="fa-solid ${statusIcon}"></i> ${escapeHtml(row.status || '-')}</span></td>
-                <td class="mono" title="Raw: ${escapeAttr(rawIp)}">${displayIpHtml}</td>
-                <td class="audit-desc" title="${escapeAttr(description)}">${escapeHtml(description)}</td>
-                <td class="expand-cell"><i class="fa-solid fa-chevron-down expand-icon" id="chevron-${row.id}"></i></td>
+                <td role="cell"><span class="status-pill ${statusClass}"><i class="fa-solid ${statusIcon}"></i> ${escapeHtml(row.status || '-')}</span></td>
+                <td role="cell" class="mono" title="Raw: ${escapeAttr(rawIp)}">${displayIpHtml}</td>
+                <td role="cell" class="audit-desc" title="${escapeAttr(description)}">${escapeHtml(description)}</td>
+                <td role="cell" class="expand-cell">
+                    <button type="button" class="audit-detail-toggle" aria-label="Details for log ${row.id}" aria-expanded="false" aria-controls="detail-${row.id}">
+                        <i class="fa-solid fa-chevron-down expand-icon" id="chevron-${row.id}" aria-hidden="true"></i><span>Details</span>
+                    </button>
+                </td>
             </tr>
-            <tr class="detail-row" id="detail-${row.id}" style="display:none;">
-                <td colspan="8">
+            <tr class="detail-row" role="row" id="detail-${row.id}" hidden>
+                <td colspan="8" role="cell">
                     <div class="detail-panel">
                         <div class="detail-item">
                             <span class="detail-label">Log ID</span>
@@ -330,8 +341,10 @@ function toggleDetail(id) {
     const chevron = document.getElementById(`chevron-${id}`);
     if (!detailRow) return;
 
-    const isOpen = detailRow.style.display !== 'none';
-    detailRow.style.display = isOpen ? 'none' : 'table-row';
+    const isOpen = !detailRow.hidden;
+    detailRow.hidden = isOpen;
+    detailRow.classList.toggle('open', !isOpen);
+    mainRow?.querySelector('.audit-detail-toggle')?.setAttribute('aria-expanded', String(!isOpen));
     chevron?.classList.toggle('rotate', !isOpen);
     mainRow?.classList.toggle('open', !isOpen);
 }

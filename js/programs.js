@@ -1779,7 +1779,7 @@ async function viewProgram(id) {
 		let importsHtml = '';
 		if (isContainer && (p.linked_imports || []).length > 0) {
 			importsHtml = `<div class="days-list" style="margin-top:16px;">
-				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+				<div class="linked-imports-heading">
 					<h4 style="margin:0;color:#1e3a8a;">Linked Day Imports (${p.linked_imports.length})</h4>
 					<button onclick="addDayImport(${id})" style="padding:7px 14px;background:#1e3a8a;color:#fff;border:none;border-radius:8px;font-weight:600;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px;">
 						<i class="fa-solid fa-file-import"></i> Add Day Import
@@ -1788,13 +1788,13 @@ async function viewProgram(id) {
 				${p.linked_imports.map((imp, i) => {
 					const avg = imp.overall_average ? parseFloat(imp.overall_average).toFixed(2) : '—';
 					const dayLabel = imp.day_label || `Day ${imp.day_number || i + 1}`;
-					return `<div class="day-detail" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-						<div style="flex:1;min-width:0;">
+					return `<div class="day-detail linked-import-row">
+						<div class="linked-import-info">
 							<strong>${escapeHtml(dayLabel)}</strong>
-							<span style="font-size:12px;color:#6b7280;margin-left:8px;word-break:break-all;">${escapeHtml(imp.source_filename || '')}</span><br>
+							<span style="font-size:12px;color:#6b7280;margin-left:8px;overflow-wrap:anywhere;">${escapeHtml(imp.source_filename || '')}</span><br>
 							<small>${imp.total_responses || 0} responses</small>
 							&nbsp;·&nbsp;<small>Avg: <strong style="color:#1e3a8a;">${avg}</strong></small>
-							<div style="display:flex;align-items:center;gap:6px;margin-top:5px;">
+							<div class="linked-import-date">
 								<input
 									id="imp-dates-${imp.program_id}"
 									type="text"
@@ -1807,7 +1807,7 @@ async function viewProgram(id) {
 								</button>
 							</div>
 						</div>
-						<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+						<div class="linked-import-actions">
 							<a href="workshop-dashboard.html?program_id=${imp.program_id}&day_label=${encodeURIComponent(dayLabel)}&page=${encodeURIComponent(PAGE_KEY || 'qatame')}" style="font-size:12px;color:#3b82f6;text-decoration:none;white-space:nowrap;padding:4px 8px;border:1px solid #bfdbfe;border-radius:6px;">
 								<i class="fa-solid fa-chart-pie"></i> Dashboard
 							</a>

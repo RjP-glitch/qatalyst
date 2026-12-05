@@ -102,6 +102,7 @@
         .tgl input:checked + .tgl-fill { background: linear-gradient(90deg,#2456a4,#4a90d9); }
         .tgl-thumb { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .3s; box-shadow: 0 1px 4px rgba(0,0,0,.3); pointer-events: none; }
         .tgl input:checked ~ .tgl-thumb { transform: translateX(18px); }
+        .tgl:focus-within { outline: 2px solid #fff; outline-offset: 3px; }
 
         .btn { display: inline-flex; align-items: center; gap: 7px; padding: .5rem 1.1rem; border-radius: 9px; font-size: .875rem; font-weight: 500; text-decoration: none; transition: all .22s; cursor: pointer; font-family: 'Plus Jakarta Sans', sans-serif; white-space: nowrap; border: 1.5px solid transparent; }
         .btn-g { background: transparent; border-color: rgba(255,255,255,0.32); color: #fff; }
@@ -508,6 +509,28 @@
             .form-panel { padding: 2rem 1.75rem; max-height: unset; }
             .page-outer { padding: 5rem 1.25rem 2rem; }
         }
+        @media (max-width: 560px) {
+            header { position: sticky; }
+            .hdr {
+                height: auto;
+                min-height: 62px;
+                flex-wrap: wrap;
+                gap: 6px 12px;
+                padding: 8px 12px;
+            }
+            .logo { gap: 7px; }
+            .hdr-r {
+                flex: 0 1 auto;
+                flex-wrap: wrap;
+                justify-content: flex-end;
+                gap: 6px;
+                margin-inline-start: auto;
+            }
+            .hdr-r .btn { min-height: 44px; padding-inline: 10px; }
+            .tgl-w { min-width: 44px; min-height: 44px; justify-content: center; }
+            .tgl-ic { display: none; }
+            .page-outer { padding-top: 1.25rem; }
+        }
         @media (max-width: 480px) {
             .form-row { grid-template-columns: 1fr; }
             .role-selector { grid-template-columns: 1fr; }
@@ -530,8 +553,8 @@
         <div class="hdr-r">
             <div class="tgl-w">
                 <i class="fas fa-moon tgl-ic" aria-hidden="true"></i>
-                <label class="tgl" aria-label="Toggle light/dark theme">
-                    <input type="checkbox" id="themeToggle">
+                <label class="tgl">
+                    <input type="checkbox" id="themeToggle" aria-label="Toggle light/dark theme">
                     <div class="tgl-fill"></div>
                     <div class="tgl-thumb"></div>
                 </label>

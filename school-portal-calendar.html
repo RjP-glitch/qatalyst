@@ -10,8 +10,8 @@
 		rel="stylesheet" />
 	<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;display=swap" rel="stylesheet">
 	<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-	<link rel="stylesheet" href="css/school-portal-document-builder.css?v3" />
-	<link rel="stylesheet" href="css/school-portal-calendar.css?v35" />
+	<link rel="stylesheet" href="css/school-portal-document-builder.css?v4" />
+	<link rel="stylesheet" href="css/school-portal-calendar.css?v37" />
 	<link rel="stylesheet" href="css/school-portal-notifications.css" />
 	<style>
 		/* Supporting-document upload widget (Checklist tab). Kept inline since
@@ -30,6 +30,7 @@
 		.chk-upload-btn-danger { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
 		.chk-upload-btn-danger:hover { background: #fee2e2; }
 	</style>
+	<link rel="stylesheet" href="css/school-portal-sidebar.css?v1">
 </head>
 
 <body>
@@ -92,7 +93,7 @@
 					<p>Manage your school calendar documents and build new entries</p>
 				</div>
 				<div class="page-header-right">
-                    <button class="mobile-menu-btn" onclick="toggleSidebar()">
+                    <button class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open navigation" aria-controls="sidebar">
                         <i class="fa-solid fa-bars"></i>
                     </button>
                 </div>
@@ -135,7 +136,7 @@
 			<div id="builderShell" style="display:none;flex:1;flex-direction:column;min-height:0;overflow:hidden;">
 
 				<!-- TOP BAR — back · title · document tools -->
-				<div class="top-bar">
+				<div class="top-bar" id="calEditorTop" tabindex="-1">
 					<div class="top-bar-left">
 						<button class="builder-back-btn" onclick="backToSavedDocs()" title="Back to My Documents" aria-label="Back to My Documents">
 							<i class="fa-solid fa-arrow-left"></i>
@@ -147,6 +148,7 @@
 						</div>
 					</div>
 					<div class="top-bar-actions">
+						<a class="builder-preview-link" href="#calPreviewPanel">Preview</a>
 						<button class="tba-btn tba-ghost cal-toolbar-desktop" id="calBtnTogglePreview" onclick="toggleCalendarPreview()" title="Hide document preview">
 							<i class="fa-solid fa-eye-slash" id="calTogglePreviewIcon"></i> <span id="calTogglePreviewLabel">Hide Preview</span>
 						</button>
@@ -179,39 +181,41 @@
 				</div>
 
 				<!-- Workspace: document navigation, form, preview -->
-				<div class="workspace" style="flex:1;min-height:0;overflow:hidden;">
+				<div class="workspace">
 
 					<!-- ══ LEFT DOC-NAV (replaces 8-tab strip) ══ -->
 					<nav class="doc-side-nav" id="docSideNav">
 						<div id="calBuilderStepper" class="cal-step-progress"></div>
 						<div class="doc-side-nav-label">Documents</div>
-						<button class="dsn-btn active" onclick="switchPage('pg-cover')" data-page="pg-cover">
-							<i class="fa-solid fa-book-open"></i> Cover Page
-						</button>
-						<button class="dsn-btn" onclick="switchPage('pg-transmittal')" data-page="pg-transmittal">
-							<i class="fa-solid fa-envelope"></i> Transmittal Letter
-						</button>
-						<button class="dsn-btn" onclick="switchPage('pg-loi-cover')" data-page="pg-loi-cover">
-							<i class="fa-solid fa-file-signature"></i> LOI Cover
-						</button>
-						<button class="dsn-btn" onclick="switchPage('pg-loi')" data-page="pg-loi">
-							<i class="fa-solid fa-pen-nib"></i> Letter of Intent
-						</button>
-						<button class="dsn-btn" onclick="switchPage('pg-cal-cover')" data-page="pg-cal-cover">
-							<i class="fa-solid fa-calendar"></i> Cal Cover
-						</button>
-						<button class="dsn-btn" onclick="switchPage('pg-summary')" data-page="pg-summary">
-							<i class="fa-solid fa-table-list"></i> Summary
-						</button>
-						<button class="dsn-btn" onclick="switchPage('pg-checklist')" data-page="pg-checklist">
-							<i class="fa-solid fa-clipboard-list"></i> Checklist
-						</button>
-						<button class="dsn-btn" onclick="switchPage('pg-monthly')" data-page="pg-monthly">
-							<i class="fa-solid fa-calendar-days"></i> Monthly Detail
-						</button>
-						<button class="dsn-btn" onclick="switchPage('all')" data-page="all">
-							<i class="fa-solid fa-list-ul"></i> Show All Fields
-						</button>
+						<div class="cal-doc-nav-pages">
+							<button class="dsn-btn active" onclick="switchPage('pg-cover')" data-page="pg-cover">
+								<i class="fa-solid fa-book-open"></i> Cover Page
+							</button>
+							<button class="dsn-btn" onclick="switchPage('pg-transmittal')" data-page="pg-transmittal">
+								<i class="fa-solid fa-envelope"></i> Transmittal Letter
+							</button>
+							<button class="dsn-btn" onclick="switchPage('pg-loi-cover')" data-page="pg-loi-cover">
+								<i class="fa-solid fa-file-signature"></i> LOI Cover
+							</button>
+							<button class="dsn-btn" onclick="switchPage('pg-loi')" data-page="pg-loi">
+								<i class="fa-solid fa-pen-nib"></i> Letter of Intent
+							</button>
+							<button class="dsn-btn" onclick="switchPage('pg-cal-cover')" data-page="pg-cal-cover">
+								<i class="fa-solid fa-calendar"></i> Cal Cover
+							</button>
+							<button class="dsn-btn" onclick="switchPage('pg-summary')" data-page="pg-summary">
+								<i class="fa-solid fa-table-list"></i> Summary
+							</button>
+							<button class="dsn-btn" onclick="switchPage('pg-checklist')" data-page="pg-checklist">
+								<i class="fa-solid fa-clipboard-list"></i> Checklist
+							</button>
+							<button class="dsn-btn" onclick="switchPage('pg-monthly')" data-page="pg-monthly">
+								<i class="fa-solid fa-calendar-days"></i> Monthly Detail
+							</button>
+							<button class="dsn-btn" onclick="switchPage('all')" data-page="all">
+								<i class="fa-solid fa-list-ul"></i> Show All Fields
+							</button>
+						</div>
 
 						<div class="cal-nav-actions">
 							<div class="doc-side-nav-label" style="margin-top:8px;">Actions</div>
@@ -512,7 +516,8 @@
 					<!-- /form-panel -->
 
 					<!-- ══ PREVIEW PANEL ══ -->
-					<div class="preview-panel">
+					<div class="preview-panel" id="calPreviewPanel" tabindex="-1">
+						<a class="builder-editor-link" href="#calEditorTop">Back to editor</a>
 
 						<!-- PAGE 1: COVER -->
 						<div class="doc-page active" id="pg-cover">

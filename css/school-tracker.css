@@ -1195,6 +1195,7 @@
 /* ── Responsive ──────────────────────────────────────────────────── */
 @media (max-width: 640px) {
     .st-tracker-topline { align-items: stretch; flex-direction: column; }
+    .st-tracker-topline #st-yr-bar { flex: 0 0 auto; }
     .st-topline-actions { justify-content: flex-start; }
     #st-stats-row { grid-template-columns: repeat(2, 1fr); }
     .st-view-grid { grid-template-columns: 1fr; }

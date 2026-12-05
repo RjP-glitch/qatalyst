@@ -1962,11 +1962,40 @@ body {
 }
 
 /* Responsive */
-@media (max-width:900px) {
-    .workspace { flex-direction:column;overflow:auto; }
-    .workspace .doc-side-nav { display:none; }
-    .form-panel { width:100% !important;min-width:0 !important;height:auto;max-height:44vh;border-right:none;border-top:1px solid #e5e7eb; }
-    .preview-panel { height:auto;padding:12px; }
+.tf-doc-nav-pages { display: contents; }
+
+@media screen and (max-width:900px) {
+    .workspace { flex-direction: column; height: auto; overflow: visible; }
+    .workspace .doc-side-nav {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100% !important;
+        min-width: 0 !important;
+        padding: 10px 14px;
+        gap: 8px;
+        border-right: 0;
+        border-bottom: 1px solid #e5e7eb;
+    }
+    .doc-side-nav > .tf-step-progress,
+    .doc-side-nav > .doc-side-nav-label { display: none; }
+    .tf-doc-nav-pages {
+        display: flex;
+        grid-column: 1 / -1;
+        min-width: 0;
+        gap: 4px;
+        overflow-x: auto;
+    }
+    .tf-doc-nav-pages .dsn-btn { width: auto; flex: 0 0 auto; white-space: nowrap; }
+    .doc-side-nav .dsn-btn,
+    .doc-side-nav .dsn-action-btn { min-height: 44px; margin: 0; }
+    .form-panel {
+        width: 100% !important;
+        min-width: 0 !important;
+        height: auto;
+        overflow: visible;
+        border-right: 0;
+    }
+    .preview-panel { flex: 0 0 auto; height: auto; padding: 12px; overflow: auto; }
     .paper { width:100%;margin:0 auto 14px; }
 }
 
@@ -2409,10 +2438,10 @@ body {
 .dsn-final-submit-btn:hover { background: linear-gradient(135deg, #166534, #15803d); }
 .dsn-final-submit-btn:disabled { opacity: .5; cursor: not-allowed; }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
     .tf-toolbar-desktop { display: none !important; }
     .tf-toolbar-more { display: block; }
-    .tf-toolbar-more .tba-more-btn { min-width: 36px; justify-content: center; }
+    .tf-toolbar-more .tba-more-btn { min-width: 44px; }
 }
 
 

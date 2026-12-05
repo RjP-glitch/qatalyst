@@ -650,8 +650,9 @@ function renderWorkshopHeader() {
     document.getElementById('wsTitle').textContent = w.title;
     document.getElementById('wsMemo').textContent = w.division_memo || '';
     document.getElementById('wsDates').textContent = dates;
-    document.getElementById('wsStatus').className = `ws-pill ${statusCls}`;
-    document.getElementById('wsStatus').textContent = isAll
+    const status = document.getElementById('wsStatus');
+    status.className = `workshop-banner-badge ${statusCls}`;
+    status.textContent = isAll
         ? 'All Programs'
         : w.isContainer
             ? 'Container Program'
