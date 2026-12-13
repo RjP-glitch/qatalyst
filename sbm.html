@@ -409,6 +409,20 @@
                                 <input type="date" id="endDate" required>
                             </div>
 
+                            <div class="form-group">
+                                <label for="programDatesMode">Date Mode</label>
+                                <select id="programDatesMode">
+                                    <option value="automatic">Automatic Date Range</option>
+                                    <option value="custom">Custom Dates</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="programInclusiveDates">Inclusive Dates</label>
+                                <input type="text" id="programInclusiveDates" readonly
+                                    placeholder="e.g. December 7 and 9, 2026" aria-describedby="programDatesHint">
+                                <span class="field-hint" id="programDatesHint">Automatically displays the Start Date and End Date as a range.</span>
+                            </div>
+
                             <!-- Venue -->
                             <div class="form-group full-width">
                                 <label>Venue *</label>
@@ -802,7 +816,7 @@
     <script src="js/permissions.js?v4"></script>
     <script src="js/notifications.js?v7"></script>
     <script>window.PAGE_KEY = 'sbm';</script>
-    <script src="js/programs.js?v23"></script>
+    <script src="js/programs.js?v26"></script>
     <script src="js/multi-program-report.js?v3"></script>
     <script src="js/sequence-manager.js"></script>
     <script>

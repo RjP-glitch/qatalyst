@@ -110,6 +110,10 @@ async function checkEditFlow() {
     element('erEndDate').oninput();
     await edit.saveRecordEdit();
     assert.equal(requests[0].body.inclusive_dates, 'May 12 and 17, 2026');
+    assert.equal(requests[0].body.start_date, null);
+    assert.equal(requests[0].body.end_date, null);
+    assert.equal(element('erStartDate').required, false);
+    assert.equal(element('erEndDate').disabled, true);
     assert.ok(!('inclusive_dates' in requests[1].body));
     assert.equal(record.inclusive_dates, 'May 12, 2026');
     await edit.openEditRecordModal(4, 'Imported day');
@@ -127,6 +131,12 @@ async function checkEditFlow() {
     assert.match(alerts.at(-1)[1], /Enter custom dates/);
     element('erDatesMode').value = 'automatic';
     element('erDatesMode').onchange();
+    assert.equal(element('erStartDate').required, true);
+    assert.equal(element('erEndDate').disabled, false);
+    await edit.saveRecordEdit();
+    assert.equal(requests.length, 0);
+    element('erStartDate').value = '2026-05-12';
+    element('erEndDate').value = '2026-05-17';
     await edit.saveRecordEdit();
     assert.equal(requests[0].body.inclusive_dates, null);
     await edit.openEditRecordModal(4, 'Imported day');

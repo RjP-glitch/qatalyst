@@ -519,16 +519,44 @@ function handleManageOptions($pdo, $method, $userId) {
 }
 
 // ── POST (create) ────────────────────────────────────────────────────────────
+function validateWorkshopDateSelection(&$data) {
+    $custom = trim((string)($data['inclusive_dates'] ?? ''));
+    if ($custom !== '') {
+        $data['inclusive_dates'] = $custom;
+        $data['start_date'] = null;
+        $data['end_date'] = null;
+        return null;
+    }
+    foreach (['start_date', 'end_date'] as $field) {
+        $value = $data[$field] ?? '';
+        if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
+            return 'Select both Start Date and End Date, or enter Custom Dates.';
+        }
+        $parts = array_map('intval', explode('-', $value));
+        if (!checkdate($parts[1], $parts[2], $parts[0])) return 'Invalid date: ' . $field;
+    }
+    if ($data['end_date'] < $data['start_date']) return 'End Date must be on or after Start Date.';
+    $data['inclusive_dates'] = null;
+    return null;
+}
+
 function handlePost($pdo, $userId) {
     $data = json_decode(file_get_contents('php://input'), true);
 
-    $required = ['title', 'division_memo', 'start_date', 'end_date', 'venue'];
+    $required = ['title', 'division_memo', 'venue'];
     foreach ($required as $field) {
         if (empty($data[$field])) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => "Missing required field: $field"]);
             return;
         }
+    }
+
+    $dateError = validateWorkshopDateSelection($data);
+    if ($dateError !== null) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => $dateError]);
+        return;
     }
 
     $pdo->beginTransaction();
@@ -538,8 +566,8 @@ function handlePost($pdo, $userId) {
 
         $stmt = $pdo->prepare("
             INSERT INTO workshops
-                (title, division_memo, description, proponents, total_participants, start_date, end_date, venue, status, unit, nature_of_event, program_type, page, created_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+                (title, division_memo, description, proponents, total_participants, start_date, end_date, inclusive_dates, venue, status, unit, nature_of_event, program_type, page, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
         ");
 
         $stmt->execute([
@@ -550,6 +578,7 @@ function handlePost($pdo, $userId) {
             $data['total_participants'] ?? null,
             $data['start_date'],
             $data['end_date'],
+            trim((string)($data['inclusive_dates'] ?? '')) !== '' ? trim((string)$data['inclusive_dates']) : null,
             $data['venue'],
             $data['status']       ?? 'upcoming',
             $data['unit']         ?? 'SGOD',
@@ -615,6 +644,15 @@ function handlePut($pdo, $userId) {
         http_response_code(403);
         echo json_encode(['success' => false, 'message' => 'You can only edit programs you created']);
         return;
+    }
+
+    if (array_key_exists('inclusive_dates', $data)) {
+        $dateError = validateWorkshopDateSelection($data);
+        if ($dateError !== null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => $dateError]);
+            return;
+        }
     }
 
     $pdo->beginTransaction();

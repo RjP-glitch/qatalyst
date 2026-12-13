@@ -432,24 +432,17 @@ function attachTableDelegation() {
 				const src = btn.dataset.source || '';
 				const evalId = parseInt(btn.dataset.evalId) || null;
 				const isExcel = src === 'excel';
+				const isContainer = btn.dataset.programType === 'container';
+				const isStandalone = isExcel && !isContainer;
 				switch (btn.dataset.action) {
 					case 'view':
-						// Routing logic:
-						// - Non-Excel rows (system/container): always viewProgram
-						// - Standalone Excel (evalId === rowId, no separate workshop): viewRecord
-						// - Container-linked Excel (evalId !== rowId): viewProgram with the container's rowId
-						if (!isExcel) {
-							viewProgram(id);
-						} else if (evalId && evalId === id) {
-							// Standalone excel import — its own record IS the program
-							viewRecord(evalId);
-						} else {
-							// Linked import — id is the container workshop ID
-							viewProgram(id);
-						}
+						if (isStandalone) viewRecord(evalId || id);
+						else viewProgram(id);
 						break;
 					case 'dashboard':
-						if (isExcel) {
+						if (isContainer && !evalId) {
+							viewProgram(id);
+						} else if (isExcel) {
 							window.location.href = `workshop-dashboard.html?program_id=${evalId || id}&page=${encodeURIComponent(PAGE_KEY || 'qatame')}`;
 						} else {
 							viewInDashboard(id);
@@ -458,8 +451,8 @@ function attachTableDelegation() {
 					case 'edit': editProgram(id); break;
 					case 'edit-record': openEditRecordModal(id, title); break;
 					case 'delete':
-						isExcel && evalId && evalId === id
-							? deleteRecord(id, title)
+						isStandalone
+							? deleteRecord(evalId || id, title)
 							: deleteProgram(id, title);
 						break;
 				}
@@ -1004,7 +997,7 @@ function displayPrograms(programs) {
 		// For Excel rows: container-linked imports have eval_program_id = the import's records_api ID,
 		// standalone imports have no eval_program_id so fall back to rowId (which IS the records_api ID).
 		const tableEditRecordId = isExcel ? (evalId || rowId) : rowId;
-		const systemBtns = isExcel
+		const systemBtns = isExcel && (p.program_type !== 'container' || evalId)
 			? `<button class="btn-icon btn-edit" data-action="edit-record" data-id="${tableEditRecordId}" data-title="${escapeAttr(p.title)}" title="Edit Record"><i class="fas fa-edit"></i></button>`
 			: `
       <button class="btn-icon btn-edit"      data-action="edit"      data-id="${rowId}"                                           title="Edit"><i class="fas fa-edit"></i></button>`;
@@ -1023,10 +1016,10 @@ function displayPrograms(programs) {
   <td><span class="status-badge status-${p.status}">${p.status}</span></td>
   <td>
     <div class="action-buttons">
-      <button class="btn-icon btn-view"      data-action="view"      data-id="${rowId}" data-source="${p.source || ''}" data-eval-id="${evalId}" title="View Details"><i class="fas fa-eye"></i></button>
-      <button class="btn-icon btn-dashboard" data-action="dashboard" data-id="${rowId}" data-source="${p.source || ''}" data-eval-id="${evalId}" title="Dashboard"><i class="fas fa-chart-pie"></i></button>
+      <button class="btn-icon btn-view"      data-action="view"      data-id="${rowId}" data-source="${p.source || ''}" data-program-type="${escapeAttr(p.program_type || '')}" data-eval-id="${evalId}" title="View Details"><i class="fas fa-eye"></i></button>
+      <button class="btn-icon btn-dashboard" data-action="dashboard" data-id="${rowId}" data-source="${p.source || ''}" data-program-type="${escapeAttr(p.program_type || '')}" data-eval-id="${evalId}" title="Dashboard"><i class="fas fa-chart-pie"></i></button>
       ${systemBtns}
-      <button class="btn-icon btn-delete"    data-action="delete"    data-id="${rowId}" data-source="${p.source || ''}" data-eval-id="${evalId}" data-title="${escapeAttr(p.title)}" title="Delete"><i class="fas fa-trash"></i></button>
+      <button class="btn-icon btn-delete"    data-action="delete"    data-id="${rowId}" data-source="${p.source || ''}" data-program-type="${escapeAttr(p.program_type || '')}" data-eval-id="${evalId}" data-title="${escapeAttr(p.title)}" title="Delete"><i class="fas fa-trash"></i></button>
     </div>
   </td>
 </tr>`;
@@ -1127,13 +1120,13 @@ function displayProgramCards(programs) {
 		// For Excel rows: container-linked imports have eval_program_id = the import's records_api ID,
 		// standalone imports have no eval_program_id so fall back to rowId (which IS the records_api ID).
 		const editRecordId = isExcel ? (evalId || rowId) : rowId;
-		const editBtn = canEdit ? (!isExcel
+		const editBtn = canEdit ? (!isExcel || (isContainerCard && !evalId)
 			? `<button class="card-dropdown-item item-edit"      data-action="edit"        data-id="${rowId}"><i class="fas fa-pen"></i> Edit Program</button>`
 			: `<button class="card-dropdown-item item-edit"      data-action="edit-record" data-id="${editRecordId}" data-title="${escapeAttr(p.title)}"><i class="fas fa-pen"></i> Edit Record</button>`
 		) : '';
 
 		// System-only actions (not for Excel imports)
-		const systemActions = (!isExcel && canEdit) ? `
+		const systemActions = (isContainerCard && canEdit) ? `
 			${p.program_type === 'container' ? `
 			<button class="card-dropdown-item" style="color:#15803d;" onclick="addDayImport(${rowId})"><i class="fa-solid fa-file-import"></i> Add Day Import</button>
 			` : ''}
@@ -1141,7 +1134,7 @@ function displayProgramCards(programs) {
 
 		const deleteBtn = canDelete ? `
 			<div class="card-dropdown-divider"></div>
-			<button class="card-dropdown-item item-delete" data-action="delete" data-id="${rowId}" data-source="${p.source || ''}" data-eval-id="${evalId}" data-title="${escapeAttr(p.title)}"><i class="fas fa-trash"></i> Delete</button>
+			<button class="card-dropdown-item item-delete" data-action="delete" data-id="${rowId}" data-source="${p.source || ''}" data-program-type="${escapeAttr(p.program_type || '')}" data-eval-id="${evalId}" data-title="${escapeAttr(p.title)}"><i class="fas fa-trash"></i> Delete</button>
 		` : '';
 
 		return `<div class="program-card" data-id="${rowId}">
@@ -1151,22 +1144,22 @@ function displayProgramCards(programs) {
 				<div class="card-menu-wrapper">
 					<button class="card-menu-btn" title="Actions" onclick="
 						event.stopPropagation();
-						var d=document.getElementById('card-menu-${rowId}');
+						var d=document.getElementById('card-menu-${isContainerCard ? 'container' : 'record'}-${rowId}');
 						var wasOpen=d.classList.contains('open');
 						document.querySelectorAll('.card-dropdown.open').forEach(function(x){x.classList.remove('open')});
 						document.querySelectorAll('.program-card.menu-open').forEach(function(x){x.classList.remove('menu-open')});
 						if(!wasOpen){d.classList.add('open');this.closest('.program-card').classList.add('menu-open');}
 					"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-					<div class="card-dropdown" id="card-menu-${rowId}">
-						<button class="card-dropdown-item item-view" data-action="view"      data-id="${rowId}" data-source="${p.source || ''}" data-eval-id="${evalId}"><i class="fas fa-eye"></i> View Details</button>
-						<button class="card-dropdown-item item-dash" data-action="dashboard" data-id="${rowId}" data-source="${p.source || ''}" data-eval-id="${evalId}"><i class="fas fa-chart-pie"></i> Dashboard</button>
+					<div class="card-dropdown" id="card-menu-${isContainerCard ? 'container' : 'record'}-${rowId}">
+						<button class="card-dropdown-item item-view" data-action="view"      data-id="${rowId}" data-source="${p.source || ''}" data-program-type="${escapeAttr(p.program_type || '')}" data-eval-id="${evalId}"><i class="fas fa-eye"></i> View Details</button>
+						<button class="card-dropdown-item item-dash" data-action="dashboard" data-id="${rowId}" data-source="${p.source || ''}" data-program-type="${escapeAttr(p.program_type || '')}" data-eval-id="${evalId}"><i class="fas fa-chart-pie"></i> Dashboard</button>
 						${editBtn}
 						${systemActions}
 						${deleteBtn}
 					</div>
 				</div>
 			</div>
-			<div class="program-card-body" data-action="view" data-id="${rowId}" data-source="${p.source || ''}" data-eval-id="${evalId}" style="cursor:pointer;">
+			<div class="program-card-body" data-action="view" data-id="${rowId}" data-source="${p.source || ''}" data-program-type="${escapeAttr(p.program_type || '')}" data-eval-id="${evalId}" style="cursor:pointer;">
 				${p.division_memo ? `<div class="card-proponent">${escapeHtml(p.division_memo)}</div>` : ''}
 				<h3 class="card-title">${escapeHtml(p.title)}</h3>
 				<div class="card-meta">
@@ -1197,12 +1190,60 @@ function searchPrograms(q) {
 }
 
 // ─── 8. PROGRAM MODAL ──────────────────────────────────────────────────────
+function setDateRangeMode(startId, endId, custom) {
+    for (const id of [startId, endId]) {
+        const field = document.getElementById(id);
+        if (!field) continue;
+        field.required = !custom;
+        field.disabled = custom;
+        const group = field.closest?.('.form-group');
+        if (group) {
+            group.hidden = custom;
+            group.style.display = custom ? 'none' : '';
+        }
+    }
+}
+
+function syncProgramInclusiveDates() {
+    const input = document.getElementById('programInclusiveDates');
+    const mode = document.getElementById('programDatesMode');
+    if (!input || !mode) return;
+    const custom = mode.value === 'custom';
+    setDateRangeMode('startDate', 'endDate', custom);
+    input.readOnly = !custom;
+    input.required = custom;
+    if (!custom) {
+        input.value = ProgramDateUtils.range(
+            document.getElementById('startDate')?.value,
+            document.getElementById('endDate')?.value
+        );
+    }
+    const hint = document.getElementById('programDatesHint');
+    if (hint) hint.textContent = custom
+        ? 'Enter the exact dates to display, including non-consecutive dates.'
+        : 'Automatically displays the Start Date and End Date as a range.';
+}
+
+function initializeProgramInclusiveDates(program = null) {
+    const input = document.getElementById('programInclusiveDates');
+    const mode = document.getElementById('programDatesMode');
+    if (!input || !mode) return;
+    input.value = String(program?.inclusive_dates || '').trim();
+    mode.value = input.value ? 'custom' : 'automatic';
+    mode.onchange = syncProgramInclusiveDates;
+    document.getElementById('startDate').oninput = syncProgramInclusiveDates;
+    document.getElementById('endDate').oninput = syncProgramInclusiveDates;
+    syncProgramInclusiveDates();
+}
+
 function openProgramModal(mode, programId = null) {
 	State.editingId = programId;
 	State.dayCounter = 0;
 	State.speakerCounter = 0;
 
 	document.getElementById('programForm').reset();
+	State.originalDays = null;
+	initializeProgramInclusiveDates();
 	document.getElementById('workshopDaysContainer').innerHTML = '';
 
 	// Repopulate selects after form.reset(). For 'edit' mode, loadProgramData()
@@ -1456,6 +1497,7 @@ async function loadProgramData(id) {
 		});
 		document.getElementById('startDate').value = toDateInputValue(p.start_date);
 		document.getElementById('endDate').value = toDateInputValue(p.end_date);
+		initializeProgramInclusiveDates(p);
 		document.getElementById('programVenue').value = p.venue;
 		document.getElementById('programTotalParticipants').value = p.total_participants || '';
 		document.getElementById('programDescription').value = p.description || '';
@@ -1496,7 +1538,19 @@ async function loadProgramData(id) {
 
 async function saveProgramData(event) {
 	event.preventDefault();
-	if (ProgramDateUtils.isReversed(document.getElementById('startDate').value, document.getElementById('endDate').value)) {
+	syncProgramInclusiveDates();
+	const datesMode = document.getElementById('programDatesMode');
+	const customDates = datesMode?.value === 'custom';
+	const inclusiveDates = document.getElementById('programInclusiveDates')?.value.trim() || null;
+	if (customDates && !inclusiveDates) {
+		showAlert('error', 'Enter custom dates or select Automatic Date Range.');
+		return;
+	}
+	if (!customDates && (!ProgramDateUtils.parse(document.getElementById('startDate').value) || !ProgramDateUtils.parse(document.getElementById('endDate').value))) {
+		showAlert('error', 'Select both Start Date and End Date, or choose Custom Dates.');
+		return;
+	}
+	if (!customDates && ProgramDateUtils.isReversed(document.getElementById('startDate').value, document.getElementById('endDate').value)) {
 		showAlert('error', 'End Date must be on or after Start Date.');
 		return;
 	}
@@ -1554,8 +1608,9 @@ async function saveProgramData(event) {
 			unit: document.getElementById('programUnit').value,
 			nature_of_event: document.getElementById('programNatureOfEvent').value,
 			proponents: document.getElementById('programProponents').value.trim(),
-			start_date: document.getElementById('startDate').value,
-			end_date: document.getElementById('endDate').value,
+			start_date: customDates ? null : document.getElementById('startDate').value,
+			end_date: customDates ? null : document.getElementById('endDate').value,
+			...(datesMode ? { inclusive_dates: customDates ? inclusiveDates : null } : {}),
 			venue: document.getElementById('programVenue').value,
 			total_participants: document.getElementById('programTotalParticipants').value || null,
 			description: document.getElementById('programDescription').value,
@@ -8218,6 +8273,8 @@ function syncRecordInclusiveDates() {
 	const input = document.getElementById('erDates');
 	if (!input) return;
 	const custom = document.getElementById('erDatesMode')?.value === 'custom';
+	setDateRangeMode('erStartDate', 'erEndDate', custom);
+	input.required = custom;
 	input.readOnly = !custom;
 	if (!custom) {
 		input.value = ProgramDateUtils.range(
@@ -8245,12 +8302,16 @@ async function saveRecordEdit() {
 
 	// Detect if this import is linked to a container
 	const containerWorkshopId = parseInt(document.getElementById('erContainerWorkshopId')?.value) || null;
-	if (ProgramDateUtils.isReversed(document.getElementById('erStartDate')?.value, document.getElementById('erEndDate')?.value)) {
+	const customDates = document.getElementById('erDatesMode')?.value === 'custom';
+	if (!customDates && (!ProgramDateUtils.parse(document.getElementById('erStartDate')?.value) || !ProgramDateUtils.parse(document.getElementById('erEndDate')?.value))) {
+		showAlert('error', 'Select both Start Date and End Date, or choose Custom Dates.');
+		return;
+	}
+	if (!customDates && ProgramDateUtils.isReversed(document.getElementById('erStartDate')?.value, document.getElementById('erEndDate')?.value)) {
 		showAlert('error', 'End Date must be on or after Start Date.');
 		return;
 	}
 	syncRecordInclusiveDates();
-	const customDates = document.getElementById('erDatesMode')?.value === 'custom';
 	const inclusiveDates = document.getElementById('erDates')?.value.trim() || null;
 	if (customDates && !inclusiveDates) {
 		showAlert('error', 'Enter custom dates or select Automatic Date Range.');
@@ -8266,8 +8327,8 @@ async function saveRecordEdit() {
 		nature_of_event: selectedNature || null,
 		training_venue: document.getElementById('erVenue')?.value.trim() || null,
 		inclusive_dates: customDates ? inclusiveDates : null,
-		start_date: document.getElementById('erStartDate')?.value || null,
-		end_date: document.getElementById('erEndDate')?.value || null,
+		start_date: customDates ? null : (document.getElementById('erStartDate')?.value || null),
+		end_date: customDates ? null : (document.getElementById('erEndDate')?.value || null),
 		description: document.getElementById('erDescription')?.value.trim() || null,
 		total_participants: parseInt(document.getElementById('erTotalParticipants')?.value) || null,
 	};
