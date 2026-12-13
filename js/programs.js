@@ -50,12 +50,7 @@ const ProgramDateUtils = (() => {
     }
 
     function display(program) {
-        const start = parse(program?.start_date);
-        const end = parse(program?.end_date);
-        // A complete saved range takes precedence over stale manually entered text.
-        if (start && end) return range(program.start_date, program.end_date);
-        const legacy = String(program?.inclusive_dates || '').trim();
-        return legacy || range(program?.start_date, program?.end_date)
+        return String(program?.inclusive_dates || '').trim() || range(program?.start_date, program?.end_date)
             || String(program?.start_date || program?.end_date || '').trim() || '—';
     }
 
@@ -8089,8 +8084,11 @@ async function openEditRecordModal(id, title) {
 		document.getElementById('erProponents').value = detailSource.proponents || '';
 		document.getElementById('erQameAssociates').value = p.qame_associates || detailSource.qame_associates || '';
 		document.getElementById('erVenue').value = detailSource.training_venue || detailSource.venue || '';
-		document.getElementById('erDates').dataset.automatic = 'false';
-		document.getElementById('erDates').value = detailSource.inclusive_dates || '';
+		const dates = document.getElementById('erDates');
+		dates.value = p.inclusive_dates || '';
+		dates.dataset.automatic = String(!dates.value.trim() ||
+			dates.value.trim() === ProgramDateUtils.range(detailSource.start_date, detailSource.end_date));
+		dates.oninput = () => { dates.dataset.automatic = 'false'; };
 		document.getElementById('erStartDate').value = toDateInputValue(detailSource.start_date);
 		document.getElementById('erEndDate').value = toDateInputValue(detailSource.end_date);
 		// When linked to a container, load the container's expected count.
@@ -8212,24 +8210,15 @@ function closeEditRecordModal() {
 function syncRecordInclusiveDates() {
 	const input = document.getElementById('erDates');
 	if (!input) return;
-	const start = document.getElementById('erStartDate')?.value || '';
-	const end = document.getElementById('erEndDate')?.value || '';
-	const isContainer = !!document.getElementById('erContainerWorkshopId')?.value;
-	// Keep legacy range text until both structured dates are supplied. Once a
-	// range is generated, keep it in sync even if one of the dates is cleared.
-	const automatic = isContainer || !!(start && end)
-		|| (!!(start || end) && (!input.value.trim() || input.dataset.automatic === 'true'));
-	if (automatic) {
-		input.value = ProgramDateUtils.range(start, end);
-	} else if (input.dataset.automatic === 'true') {
-		input.value = '';
+	if (input.dataset.automatic === 'true' || !input.value.trim()) {
+		input.value = ProgramDateUtils.range(
+			document.getElementById('erStartDate')?.value,
+			document.getElementById('erEndDate')?.value
+		);
+		input.dataset.automatic = 'true';
 	}
-	input.dataset.automatic = String(automatic);
-	input.readOnly = automatic;
 	const hint = document.getElementById('erDatesHint');
-	if (hint) hint.textContent = automatic
-		? 'Filled automatically from Start Date and End Date. Set both dates for a multi-day activity.'
-		: 'Set both Start Date and End Date to fill this automatically, or keep date text for an older import.';
+	if (hint) hint.textContent = 'Edit the dates for this Excel record, or clear this field and save to use Start Date and End Date.';
 }
 
 async function saveRecordEdit() {
@@ -8277,7 +8266,7 @@ async function saveRecordEdit() {
 		// If NOT linked to a container, also save detail fields to the import record itself
 		...(containerWorkshopId ? {} : detailPayload),
 		// standalone still needs total_participants on the record
-		...(containerWorkshopId ? { total_participants: detailPayload.total_participants } : {}),
+		...(containerWorkshopId ? { total_participants: detailPayload.total_participants, inclusive_dates: detailPayload.inclusive_dates } : {}),
 	};
 
 	// Collect updated speaker names grouped by owning program + source table.
