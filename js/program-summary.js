@@ -33,12 +33,7 @@ const ProgramDateUtils = (() => {
     }
 
     function display(program) {
-        const start = parse(program?.start_date);
-        const end = parse(program?.end_date);
-        // A complete saved range takes precedence over stale manually entered text.
-        if (start && end) return range(program.start_date, program.end_date);
-        const legacy = String(program?.inclusive_dates || '').trim();
-        return legacy || range(program?.start_date, program?.end_date)
+        return String(program?.inclusive_dates || '').trim() || range(program?.start_date, program?.end_date)
             || String(program?.start_date || program?.end_date || '').trim() || '—';
     }
 

@@ -121,7 +121,7 @@ function handleGet($pdo, $userId) {
     // linked import count. Used by speaker-roster.js to build the container cards.
     if (isset($_GET['type']) && $_GET['type'] === 'container') {
         $stmt = $pdo->query("
-            SELECT w.id, w.title, w.division_memo, w.venue, w.start_date, w.end_date,
+            SELECT w.id, w.title, w.division_memo, w.venue, w.start_date, w.end_date, w.inclusive_dates,
                    w.status, w.total_participants, w.program_type,
                    COUNT(DISTINCT pi.id) AS import_count,
                    COALESCE(SUM(COALESCE(ep.total_responses, 0)), 0) AS responses_sum,
@@ -238,6 +238,7 @@ function handleGet($pdo, $userId) {
                 w.proponents,
                 w.start_date,
                 w.end_date,
+                w.inclusive_dates,
                 w.venue,
                 w.status,
                 w.unit,
@@ -661,6 +662,13 @@ function handlePut($pdo, $userId) {
             $data['page'] ?? $program['page'] ?? 'qatame',
             $programId
         ]);
+
+        // NULL means automatic range. Omitted fields preserve the current override.
+        if (array_key_exists('inclusive_dates', $data)) {
+            $inclusiveDates = trim((string)($data['inclusive_dates'] ?? ''));
+            $pdo->prepare("UPDATE workshops SET inclusive_dates = ? WHERE id = ?")
+                ->execute([$inclusiveDates !== '' ? $inclusiveDates : null, $programId]);
+        }
 
         $pdo->commit();
 

@@ -1703,7 +1703,7 @@ async function viewProgram(id) {
 					<p><strong>Title:</strong> ${escapeHtml(p.title)}</p>
 					<p><strong>Division Memo:</strong> ${escapeHtml(p.division_memo || '—')}</p>
 					<p><strong>Venue:</strong> ${escapeHtml(p.venue || '—')}</p>
-					<p><strong>Date Range:</strong> ${formatDate(p.start_date)} – ${formatDate(p.end_date)}</p>
+					<p><strong>Inclusive Dates:</strong> <span id="viewInclusiveDates">${escapeHtml(ProgramDateUtils.display(p))}</span></p>
 					<div style="margin-top:20px;padding:20px;background:#f8fafc;border:1.5px dashed #cbd5e1;border-radius:10px;text-align:center;">
 						<i class="fa-solid fa-file-import" style="font-size:28px;color:#94a3b8;margin-bottom:10px;display:block;"></i>
 						<p style="font-weight:600;color:#374151;margin-bottom:6px;">No day imports yet</p>
@@ -1824,7 +1824,7 @@ async function viewProgram(id) {
       <p><strong>Division Memo:</strong> ${escapeHtml(p.division_memo || '—')}</p>
       <p><strong>Proponent/s:</strong>   ${p.proponents ? escapeHtml(p.proponents) : '—'}</p>
       <p><strong>Status:</strong>        <span class="status-badge status-${p.status}">${p.status}</span></p>
-      <p><strong>Date Range:</strong>    ${formatDate(p.start_date)} – ${formatDate(p.end_date)}</p>
+      <p><strong>Inclusive Dates:</strong> <span id="viewInclusiveDates">${escapeHtml(ProgramDateUtils.display(p))}</span></p>
       <p><strong>Venue:</strong>         ${escapeHtml(p.venue || '—')}</p>
       <p><strong>Description:</strong>   ${p.description ? escapeHtml(p.description) : '—'}</p>
       ${!isContainer ? `<p><strong>Total Days:</strong>    ${p.days?.length || 0}</p>
@@ -7951,8 +7951,8 @@ async function viewRecord(id) {
 			venue: p.training_venue,
 			training_venue: p.training_venue,
 			proponents: p.proponents,
-			start_date: p.inclusive_dates,
-			end_date: null,
+			start_date: p.start_date,
+			end_date: p.end_date,
 			inclusive_dates: p.inclusive_dates,
 			qame_associates: p.qame_associates,
 			total_participants: p.total_participants,
@@ -7998,7 +7998,7 @@ async function viewRecord(id) {
       <span class="badge-excel-import" style="margin-bottom:12px;display:inline-block;"><i class="fa-solid fa-file-excel"></i> Excel Import</span>
       <p><strong>Title:</strong>               ${escapeHtml(p.title)}</p>
       <p><strong>Venue:</strong>               ${escapeHtml(p.training_venue || '—')}</p>
-      <p><strong>Dates:</strong>               ${escapeHtml(p.inclusive_dates || '—')}</p>
+      <p><strong>Dates:</strong>               ${escapeHtml(ProgramDateUtils.display(p))}</p>
       <p><strong>Proponent/s:</strong>         ${escapeHtml(p.proponents || '—')}</p>
       <p><strong>QAME Associates:</strong>     ${escapeHtml(p.qame_associates || '—')}</p>
       <p><strong>Total Participants:</strong>  ${p.total_participants > 0 ? p.total_participants : '—'}</p>
@@ -8057,8 +8057,14 @@ async function openEditRecordModal(id, title) {
 				if (containerJson.success && containerJson.data) {
 					detailSource = containerJson.data;
 					// Keep p.id so save goes to the right record_api row
+				} else {
+					showAlert('error', containerJson.message || 'Failed to load program details');
+					return;
 				}
-			} catch (_) { /* non-fatal — fall back to import's own data */ }
+			} catch (_) {
+				showAlert('error', 'Failed to load program details');
+				return;
+			}
 		}
 
 		// Populate Unit and Nature of Event dropdowns dynamically from DB
@@ -8084,11 +8090,12 @@ async function openEditRecordModal(id, title) {
 		document.getElementById('erProponents').value = detailSource.proponents || '';
 		document.getElementById('erQameAssociates').value = p.qame_associates || detailSource.qame_associates || '';
 		document.getElementById('erVenue').value = detailSource.training_venue || detailSource.venue || '';
+		// Overall workshop dates are distinct from dates on individual day imports.
 		const dates = document.getElementById('erDates');
-		dates.value = p.inclusive_dates || '';
-		dates.dataset.automatic = String(!dates.value.trim() ||
-			dates.value.trim() === ProgramDateUtils.range(detailSource.start_date, detailSource.end_date));
-		dates.oninput = () => { dates.dataset.automatic = 'false'; };
+		dates.value = String(detailSource.inclusive_dates || '').trim();
+		const mode = document.getElementById('erDatesMode');
+		mode.value = dates.value ? 'custom' : 'automatic';
+		mode.onchange = syncRecordInclusiveDates;
 		document.getElementById('erStartDate').value = toDateInputValue(detailSource.start_date);
 		document.getElementById('erEndDate').value = toDateInputValue(detailSource.end_date);
 		// When linked to a container, load the container's expected count.
@@ -8210,15 +8217,18 @@ function closeEditRecordModal() {
 function syncRecordInclusiveDates() {
 	const input = document.getElementById('erDates');
 	if (!input) return;
-	if (input.dataset.automatic === 'true' || !input.value.trim()) {
+	const custom = document.getElementById('erDatesMode')?.value === 'custom';
+	input.readOnly = !custom;
+	if (!custom) {
 		input.value = ProgramDateUtils.range(
 			document.getElementById('erStartDate')?.value,
 			document.getElementById('erEndDate')?.value
 		);
-		input.dataset.automatic = 'true';
 	}
 	const hint = document.getElementById('erDatesHint');
-	if (hint) hint.textContent = 'Edit the dates for this Excel record, or clear this field and save to use Start Date and End Date.';
+	if (hint) hint.textContent = custom
+		? 'Enter the exact dates to display, including non-consecutive dates.'
+		: 'Automatically displays the Start Date and End Date as a range.';
 }
 
 async function saveRecordEdit() {
@@ -8240,6 +8250,12 @@ async function saveRecordEdit() {
 		return;
 	}
 	syncRecordInclusiveDates();
+	const customDates = document.getElementById('erDatesMode')?.value === 'custom';
+	const inclusiveDates = document.getElementById('erDates')?.value.trim() || null;
+	if (customDates && !inclusiveDates) {
+		showAlert('error', 'Enter custom dates or select Automatic Date Range.');
+		return;
+	}
 
 	const detailPayload = {
 		title,
@@ -8249,7 +8265,7 @@ async function saveRecordEdit() {
 		unit: selectedUnit || null,
 		nature_of_event: selectedNature || null,
 		training_venue: document.getElementById('erVenue')?.value.trim() || null,
-		inclusive_dates: document.getElementById('erDates')?.value.trim() || null,
+		inclusive_dates: customDates ? inclusiveDates : null,
 		start_date: document.getElementById('erStartDate')?.value || null,
 		end_date: document.getElementById('erEndDate')?.value || null,
 		description: document.getElementById('erDescription')?.value.trim() || null,
@@ -8265,8 +8281,8 @@ async function saveRecordEdit() {
 		qame_associates: document.getElementById('erQameAssociates')?.value.trim() || null,
 		// If NOT linked to a container, also save detail fields to the import record itself
 		...(containerWorkshopId ? {} : detailPayload),
-		// standalone still needs total_participants on the record
-		...(containerWorkshopId ? { total_participants: detailPayload.total_participants, inclusive_dates: detailPayload.inclusive_dates } : {}),
+		// Linked imports retain their own day dates; the container owns the overall dates.
+		...(containerWorkshopId ? { total_participants: detailPayload.total_participants } : {}),
 	};
 
 	// Collect updated speaker names grouped by owning program + source table.
@@ -8347,14 +8363,14 @@ async function saveRecordEdit() {
 			closeEditRecordModal();
 			showAlert('success', 'Record updated successfully');
 			loadPrograms();
-			// FIX: Refresh State.workshopData so exports immediately reflect saved changes
-			// (e.g. updated inclusive_dates) without needing to close and reopen the modal.
-			const _refreshId = State.containerWorkshopId || State.viewingId;
-			if (_refreshId) {
-				fetch(`${API_URL}/programs.php?id=${_refreshId}`, { credentials: 'include' })
-					.then(r => r.json())
-					.then(j => { if (j.success) State.workshopData = j.data; })
-					.catch(() => {});
+			const current = State.workshopData;
+			const matchesView = current && (containerWorkshopId
+				? current.program_type === 'container' && Number(current.id) === containerWorkshopId
+				: current.source_type === 'standalone' && Number(current.id) === id);
+			if (matchesView) {
+				Object.assign(current, detailPayload, { venue: detailPayload.training_venue });
+				const dateLabel = document.getElementById('viewInclusiveDates');
+				if (dateLabel) dateLabel.textContent = ProgramDateUtils.display(current);
 			}
 		} else {
 			showAlert('error', result.message || 'Failed to save');

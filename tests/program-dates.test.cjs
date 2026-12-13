@@ -13,7 +13,7 @@ const summary = vm.createContext({
 load(summary, 'program-summary.js');
 const cases = [
     [{ start_date: '2026-05-12', end_date: '2026-05-14' }, 'May 12–14, 2026'],
-    [{ start_date: '2026-05-12', end_date: '2026-05-14', inclusive_dates: 'May 12, 2026' }, 'May 12–14, 2026'],
+    [{ start_date: '2026-05-12', end_date: '2026-05-14', inclusive_dates: 'May 12 and 14, 2026' }, 'May 12 and 14, 2026'],
     [{ start_date: '2026-05-12', end_date: '2026-05-12' }, 'May 12, 2026'],
     [{ start_date: '2026-05-30', end_date: '2026-06-02' }, 'May 30 – Jun 2, 2026'],
     [{ start_date: '2026-12-30', end_date: '2027-01-02' }, 'Dec 30, 2026 – Jan 2, 2027'],
@@ -95,11 +95,42 @@ async function checkEditFlow() {
     await edit.saveRecordEdit();
     assert.equal(requests[0].method, 'PUT');
     assert.equal(requests[0].body.end_date, '2026-05-17');
-    assert.equal(requests[0].body.inclusive_dates, 'May 12–17, 2026');
+    assert.equal(requests[0].body.inclusive_dates, null);
     assert.equal(requests[1].method, 'PATCH');
     assert.ok(!('start_date' in requests[1].body), 'Container dates stay on the container');
     assert.equal(summary.formatDisplayDate(container), 'May 12–17, 2026');
     await edit.openEditRecordModal(4, 'Imported day');
+    assert.equal(element('erDates').value, 'May 12–17, 2026');
+
+    requests.length = 0;
+    element('erDatesMode').value = 'custom';
+    element('erDatesMode').onchange();
+    assert.equal(element('erDates').readOnly, false);
+    element('erDates').value = 'May 12 and 17, 2026';
+    element('erEndDate').oninput();
+    await edit.saveRecordEdit();
+    assert.equal(requests[0].body.inclusive_dates, 'May 12 and 17, 2026');
+    assert.ok(!('inclusive_dates' in requests[1].body));
+    assert.equal(record.inclusive_dates, 'May 12, 2026');
+    await edit.openEditRecordModal(4, 'Imported day');
+    assert.equal(element('erDatesMode').value, 'custom');
+    assert.equal(element('erDates').value, 'May 12 and 17, 2026');
+    assert.equal(summary.formatDisplayDate(container), 'May 12 and 17, 2026');
+    edit.displayPrograms([{ ...container, source: 'excel', program_type: 'container', status: 'completed' }]);
+    assert.match(element('programCardGrid').innerHTML, /May 12 and 17, 2026/);
+    assert.match(element('programsTableBody').innerHTML, /May 12 and 17, 2026/);
+
+    requests.length = 0;
+    element('erDates').value = '';
+    await edit.saveRecordEdit();
+    assert.equal(requests.length, 0);
+    assert.match(alerts.at(-1)[1], /Enter custom dates/);
+    element('erDatesMode').value = 'automatic';
+    element('erDatesMode').onchange();
+    await edit.saveRecordEdit();
+    assert.equal(requests[0].body.inclusive_dates, null);
+    await edit.openEditRecordModal(4, 'Imported day');
+    assert.equal(element('erDatesMode').value, 'automatic');
     assert.equal(element('erDates').value, 'May 12–17, 2026');
 
     requests.length = 0;
@@ -123,17 +154,21 @@ async function checkEditFlow() {
     element('erStartDate').value = '2026-05-12';
     element('erEndDate').value = '2026-05-15';
     element('erStartDate').oninput();
+    assert.equal(element('erDates').readOnly, false);
+    assert.equal(element('erDates').value, 'May 12–14, 2026');
+    element('erDatesMode').value = 'automatic';
+    element('erDatesMode').onchange();
     assert.equal(element('erDates').readOnly, true);
     assert.equal(element('erDates').value, 'May 12–15, 2026');
     requests.length = 0;
     await edit.saveRecordEdit();
     assert.equal(requests[0].body.end_date, '2026-05-15');
-    assert.equal(requests[0].body.inclusive_dates, 'May 12–15, 2026');
+    assert.equal(requests[0].body.inclusive_dates, null);
     element('erStartDate').value = '';
     element('erEndDate').value = '';
     element('erEndDate').oninput();
     assert.equal(element('erDates').value, '');
-    assert.equal(element('erDates').readOnly, false);
+    assert.equal(element('erDates').readOnly, true);
 }
 
 async function checkLiveResponses() {
